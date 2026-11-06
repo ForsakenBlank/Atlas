@@ -27,22 +27,36 @@ object Kind {
     const val QUICK = "quick"
     const val DAY_NOTE = "daynote"
     const val THEME = "theme"
+    const val GAME = "game"
+    const val VERSION = "noteversion"
+    const val ATTACHMENT = "attachment"
+    const val BUDGET = "budget"
+    const val BILL = "bill"
+    const val GOAL = "goal"
 
-    val order = listOf(ACCOUNT, ITEM, SUBJECT, SLOT, TERM, LOG, EVENT, TASK, COUNTDOWN, ENTRY, QUICK, DAY_NOTE, THEME)
+    val order = listOf(
+        ACCOUNT, ITEM, SUBJECT, SLOT, TERM, LOG, EVENT, TASK, COUNTDOWN, ENTRY, QUICK, DAY_NOTE, THEME,
+        GAME, VERSION, ATTACHMENT, BUDGET, BILL, GOAL,
+    )
 
     // fields that hold another row's uid, and which kind that row is
     val links: Map<String, Map<String, String>> = mapOf(
         ITEM to mapOf("parentId" to ITEM),
         LOG to mapOf("trackerId" to ITEM),
-        TASK to mapOf("subjectId" to SUBJECT),
+        TASK to mapOf("subjectId" to SUBJECT, "parentId" to TASK),
         SUBJECT to mapOf("folderId" to ITEM),
+        VERSION to mapOf("itemId" to ITEM),
+        BILL to mapOf("accountId" to ACCOUNT),
+        GOAL to mapOf("accountId" to ACCOUNT),
         SLOT to mapOf("subjectId" to SUBJECT),
         ENTRY to mapOf("accountId" to ACCOUNT),
         QUICK to mapOf("accountId" to ACCOUNT),
     )
 
     // a row can not be written without the one it points at
-    val required: Map<String, String> = mapOf(LOG to "trackerId", SLOT to "subjectId", ENTRY to "accountId", QUICK to "accountId")
+    val required: Map<String, String> = mapOf(
+        LOG to "trackerId", SLOT to "subjectId", ENTRY to "accountId", QUICK to "accountId", VERSION to "itemId",
+    )
 }
 
 // one row as every device sees it, ids pointing at other rows are swapped for their uids
@@ -65,19 +79,31 @@ data class RecordRef(val kind: String, val uid: String)
 private val ignoredInFingerprint = setOf("updated", "created")
 
 // newer fields count only once they are used, so rows from before they existed keep their fingerprint
-private fun stableFields(fields: JsonObject): Map<String, JsonElement> {
+private fun stableFields(kind: String, fields: JsonObject): Map<String, JsonElement> {
     val out = fields.filterKeys { it !in ignoredInFingerprint }.toMutableMap()
     if (out["skippedDays"] == JsonNull) out.remove("skippedDays")
     (out["note"] as? JsonObject)?.let { note ->
         if ((note["markdown"] as? JsonPrimitive)?.contentOrNull == "false") out["note"] = JsonObject(note - "markdown")
     }
+    // fields added in 1.1, left out while empty so rows from before keep their fingerprint
+    (out["tracker"] as? JsonObject)?.let { tracker ->
+        val trimmed = tracker.filterNot { (k, v) -> k in newTrackerFields && v == JsonNull }
+        if (trimmed.size != tracker.size) out["tracker"] = JsonObject(trimmed)
+    }
+    if (kind == Kind.TASK) {
+        newTaskFields.forEach { k -> if (out[k] == JsonNull) out.remove(k) }
+        if ((out["stage"] as? JsonPrimitive)?.contentOrNull == "0") out.remove("stage")
+    }
     return out
 }
+
+private val newTrackerFields = setOf("goalPeriod", "reminders", "groupName")
+private val newTaskFields = setOf("parentId", "planStart", "planMinutes", "history")
 
 private fun fingerprint(record: SyncRecord): String {
     val digest = MessageDigest.getInstance("SHA-256")
     digest.update(record.kind.toByteArray())
-    digest.update(canonical(JsonObject(stableFields(record.fields))).toByteArray())
+    digest.update(canonical(JsonObject(stableFields(record.kind, record.fields))).toByteArray())
     return Base64.getUrlEncoder().withoutPadding().encodeToString(digest.digest()).take(22)
 }
 

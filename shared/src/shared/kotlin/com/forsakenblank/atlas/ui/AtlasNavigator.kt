@@ -11,6 +11,18 @@ import com.forsakenblank.atlas.ui.settings.SettingsCategory
 // one snackbar host for the whole app so "Logged. Undo" survives tab switches
 val LocalSnackbar = staticCompositionLocalOf { SnackbarHostState() }
 
+// lets a page take the whole window, like the score counter's big mode
+class AppChrome {
+    private val state = androidx.compose.runtime.mutableStateOf(false)
+    var immersive: Boolean
+        get() = state.value
+        set(value) {
+            state.value = value
+        }
+}
+
+val LocalChrome = staticCompositionLocalOf { AppChrome() }
+
 object Routes {
     const val NOTE = "note/{id}"
     const val SHEET = "sheet/{id}"
@@ -28,6 +40,8 @@ object Routes {
     const val TOOL = "tool/{id}"
     const val TAX = "tax"
     const val SYNC = "sync"
+    const val SCORE_GAME = "score/{id}"
+    const val ARCHIVE = "archive"
     const val COUNTDOWN = "countdown/{id}?kind={kind}&countUp={countUp}&day={day}"
 }
 
@@ -48,6 +62,11 @@ class AtlasNavigator(private val nav: NavHostController) {
     fun openTool(id: String) = nav.navigate("tool/$id")
     fun openTax() = nav.navigate(Routes.TAX) { launchSingleTop = true }
     fun openSync() = nav.navigate(Routes.SYNC) { launchSingleTop = true }
+    fun openScoreGame(id: Long, replace: Boolean = false) = nav.navigate("score/$id") {
+        if (replace) nav.currentBackStackEntry?.destination?.route?.let { popUpTo(it) { inclusive = true } }
+    }
+    fun openArchive() = nav.navigate(Routes.ARCHIVE) { launchSingleTop = true }
+    fun currentRoute(): String? = nav.currentBackStackEntry?.destination?.route
 
     // a new one can start as a birthday, an anniversary or a days since, on a given epoch day
     fun openCountdown(id: Long?, kind: CountdownKind? = null, countUp: Boolean = false, day: Long? = null) =

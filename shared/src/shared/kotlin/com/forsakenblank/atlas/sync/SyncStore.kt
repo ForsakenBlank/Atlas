@@ -20,6 +20,12 @@ import com.forsakenblank.atlas.data.Task
 import com.forsakenblank.atlas.data.Term
 import com.forsakenblank.atlas.data.TimetableSlot
 import com.forsakenblank.atlas.data.Tracker
+import com.forsakenblank.atlas.data.ScoreGame
+import com.forsakenblank.atlas.data.NoteVersion
+import com.forsakenblank.atlas.data.Attachment
+import com.forsakenblank.atlas.data.MoneyBudget
+import com.forsakenblank.atlas.data.MoneyBill
+import com.forsakenblank.atlas.data.SavingsGoal
 import com.forsakenblank.atlas.platform.inTransaction
 import com.forsakenblank.atlas.ui.theme.AtlasTheme
 import kotlinx.coroutines.flow.first
@@ -60,6 +66,12 @@ class SyncStore(
         Kind.ACCOUNT to Shape(MoneyAccount.serializer()),
         Kind.ENTRY to Shape(MoneyEntry.serializer()),
         Kind.QUICK to Shape(MoneyQuick.serializer()),
+        Kind.GAME to Shape(ScoreGame.serializer()),
+        Kind.VERSION to Shape(NoteVersion.serializer()),
+        Kind.ATTACHMENT to Shape(Attachment.serializer()),
+        Kind.BUDGET to Shape(MoneyBudget.serializer()),
+        Kind.BILL to Shape(MoneyBill.serializer()),
+        Kind.GOAL to Shape(SavingsGoal.serializer()),
     )
 
     suspend fun records(): List<SyncRecord> {
@@ -107,6 +119,12 @@ class SyncStore(
         add(Kind.ACCOUNT, snap.moneyAccounts) { it.id }
         add(Kind.ENTRY, snap.moneyEntries) { it.id }
         add(Kind.QUICK, snap.moneyQuick) { it.id }
+        add(Kind.GAME, snap.scoreGames) { it.id }
+        add(Kind.VERSION, snap.noteVersions) { it.id }
+        add(Kind.ATTACHMENT, snap.attachments) { it.id }
+        add(Kind.BUDGET, snap.budgets) { it.id }
+        add(Kind.BILL, snap.bills) { it.id }
+        add(Kind.GOAL, snap.savingsGoals) { it.id }
 
         // a day already names itself, so a day note needs no uid of its own
         for (note in snap.dayNotes) {
@@ -143,6 +161,8 @@ class SyncStore(
                     Kind.ITEM -> parentsFirst(rows).forEach { writeItem(it, book, running) }
                     Kind.DAY_NOTE -> rows.forEach { writeDayNote(it) }
                     Kind.THEME -> Unit
+                    // a subtask is written after the task it belongs to
+                    Kind.TASK -> parentsFirst(rows).forEach { writeRow(it, book) }
                     else -> rows.forEach { writeRow(it, book) }
                 }
             }
@@ -227,6 +247,12 @@ class SyncStore(
         Kind.ACCOUNT -> dao.account(json.decodeFromJsonElement(MoneyAccount.serializer(), fields))
         Kind.ENTRY -> dao.entry(json.decodeFromJsonElement(MoneyEntry.serializer(), fields))
         Kind.QUICK -> dao.quick(json.decodeFromJsonElement(MoneyQuick.serializer(), fields))
+        Kind.GAME -> dao.game(json.decodeFromJsonElement(ScoreGame.serializer(), fields))
+        Kind.VERSION -> dao.version(json.decodeFromJsonElement(NoteVersion.serializer(), fields))
+        Kind.ATTACHMENT -> dao.attachment(json.decodeFromJsonElement(Attachment.serializer(), fields))
+        Kind.BUDGET -> dao.budget(json.decodeFromJsonElement(MoneyBudget.serializer(), fields))
+        Kind.BILL -> dao.bill(json.decodeFromJsonElement(MoneyBill.serializer(), fields))
+        Kind.GOAL -> dao.goal(json.decodeFromJsonElement(SavingsGoal.serializer(), fields))
         else -> error("Nothing writes $kind")
     }
 
@@ -253,6 +279,12 @@ class SyncStore(
             Kind.ACCOUNT -> dao.deleteAccount(local)
             Kind.ENTRY -> dao.deleteEntry(local)
             Kind.QUICK -> dao.deleteQuick(local)
+            Kind.GAME -> dao.deleteGame(local)
+            Kind.VERSION -> dao.deleteVersion(local)
+            Kind.ATTACHMENT -> dao.deleteAttachment(local)
+            Kind.BUDGET -> dao.deleteBudget(local)
+            Kind.BILL -> dao.deleteBill(local)
+            Kind.GOAL -> dao.deleteGoal(local)
         }
         dao.forgetId(ref.kind, local)
     }

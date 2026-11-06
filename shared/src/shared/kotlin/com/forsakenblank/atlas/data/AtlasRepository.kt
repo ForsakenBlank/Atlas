@@ -24,6 +24,10 @@ class AtlasRepository(private val db: AtlasDatabase) {
     private val countdowns = db.countdowns()
     private val money = db.money()
     private val dayNotes = db.dayNotes()
+    private val scores = db.scores()
+    private val versions = db.noteVersions()
+    private val attachments = db.attachments()
+    private val plans = db.plans()
 
     // explorer
 
@@ -367,13 +371,18 @@ class AtlasRepository(private val db: AtlasDatabase) {
                         doneAt = null,
                         due = task.repeatRule.next(from).startMillis(),
                         created = System.currentTimeMillis(),
+                        history = addHistory(task.history, from.toEpochDay(), 'd'),
+                        stage = 0,
                     )
                 )
             }
         }
     }
 
-    suspend fun deleteTask(id: Long) = tasks.delete(id)
+    suspend fun deleteTask(id: Long) = db.inTransaction {
+        tasks.deleteChildren(id)
+        tasks.delete(id)
+    }
 
     suspend fun clearDoneTasks() = tasks.clearDone()
 
@@ -542,6 +551,106 @@ class AtlasRepository(private val db: AtlasDatabase) {
         }
     }
 
+    // score counter
+
+    fun scoreGames(): Flow<List<ScoreGame>> = scores.games()
+
+    fun observeScoreGame(id: Long): Flow<ScoreGame?> = scores.observe(id)
+
+    suspend fun scoreGame(id: Long): ScoreGame? = scores.get(id)
+
+    suspend fun saveScoreGame(game: ScoreGame): Long {
+        val id = scores.upsert(game.copy(updated = System.currentTimeMillis()))
+        return if (game.id == 0L) id else game.id
+    }
+
+    suspend fun deleteScoreGame(id: Long) = scores.delete(id)
+
+    // archive
+
+    fun archivedItems(): Flow<List<Item>> = items.archived()
+
+    suspend fun setArchived(ids: Collection<Long>, archived: Boolean) = items.setArchived(ids, archived, System.currentTimeMillis())
+
+    // a dragged list saves its new order in one go
+    suspend fun reorder(ids: List<Long>) = db.inTransaction {
+        ids.forEachIndexed { index, id -> items.setOrder(id, index) }
+    }
+
+    suspend fun duplicateItem(item: Item): Long = db.inTransaction {
+        val copyId = items.insert(item.copy(id = 0, name = item.name + " copy", created = System.currentTimeMillis(), updated = System.currentTimeMillis(), pinned = false))
+        notes.body(item.id)?.let { notes.upsert(it.copy(itemId = copyId)) }
+        sheets.get(item.id)?.let { sheets.upsert(it.copy(itemId = copyId)) }
+        trackers.get(item.id)?.let { trackers.insert(it.copy(itemId = copyId, runningSince = null)) }
+        copyId
+    }
+
+    // note history
+
+    fun noteVersions(itemId: Long): Flow<List<NoteVersion>> = versions.versions(itemId)
+
+    // an automatic save only happens when the text moved on since the last one
+    suspend fun saveNoteVersion(itemId: Long, title: String, text: String, label: String? = null, auto: Boolean) {
+        if (auto) {
+            val last = versions.latest(itemId)
+            if (last != null && last.text == text && last.title == title) return
+        }
+        versions.upsert(NoteVersion(itemId = itemId, title = title, text = text, label = label, auto = auto))
+        if (auto) versions.trimAuto(itemId, keep = 30)
+    }
+
+    suspend fun renameNoteVersion(version: NoteVersion, label: String?) = versions.upsert(version.copy(label = label))
+
+    suspend fun deleteNoteVersion(id: Long) = versions.delete(id)
+
+    // pictures in notes
+
+    suspend fun addAttachment(mime: String, base64: String): String {
+        val name = java.util.UUID.randomUUID().toString().replace("-", "").take(16)
+        attachments.upsert(Attachment(name = name, mime = mime, data = base64))
+        return name
+    }
+
+    suspend fun attachment(name: String): Attachment? = attachments.byName(name)
+
+    // budgets, bills and goals
+
+    fun budgets(): Flow<List<MoneyBudget>> = plans.budgets()
+    suspend fun saveBudget(budget: MoneyBudget) = plans.upsertBudget(budget)
+    suspend fun deleteBudget(id: Long) = plans.deleteBudget(id)
+
+    fun bills(): Flow<List<MoneyBill>> = plans.bills()
+    suspend fun saveBill(bill: MoneyBill) = plans.upsertBill(bill)
+    suspend fun deleteBill(id: Long) = plans.deleteBill(id)
+
+    // paying a bill adds the spending and moves it on to the next time it is due
+    suspend fun payBill(bill: MoneyBill, accountId: Long) = db.inTransaction {
+        money.upsertEntry(MoneyEntry(accountId = accountId, day = bill.nextDay, amountPence = -kotlin.math.abs(bill.amountPence), category = bill.category, note = bill.name))
+        plans.upsertBill(bill.copy(accountId = accountId, nextDay = bill.repeatRule.next(LocalDate.ofEpochDay(bill.nextDay)).toEpochDay()))
+    }
+
+    suspend fun skipBill(bill: MoneyBill) =
+        plans.upsertBill(bill.copy(nextDay = bill.repeatRule.next(LocalDate.ofEpochDay(bill.nextDay)).toEpochDay()))
+
+    fun savingsGoals(): Flow<List<SavingsGoal>> = plans.goals()
+    suspend fun saveGoal(goal: SavingsGoal) = plans.upsertGoal(goal)
+    suspend fun deleteGoal(id: Long) = plans.deleteGoal(id)
+
+    suspend fun importMoneyEntries(entries: List<MoneyEntry>) = db.inTransaction {
+        entries.forEach { money.upsertEntry(it) }
+    }
+
+    // tasks, more
+
+    suspend fun task(id: Long): Task? = tasks.get(id)
+
+    // a repeating task's date is passed over without doing it, the history keeps a note of it
+    suspend fun skipTask(task: Task) {
+        val from = task.due?.toLocalDate() ?: LocalDate.now()
+        val day = from.toEpochDay()
+        tasks.upsert(task.copy(due = task.repeatRule.next(from).startMillis(), history = addHistory(task.history, day, 's')))
+    }
+
     // backup
 
     suspend fun snapshot(): Backup = Backup(
@@ -564,6 +673,12 @@ class AtlasRepository(private val db: AtlasDatabase) {
         moneyEntries = money.allEntries(),
         moneyQuick = money.allQuick(),
         dayNotes = dayNotes.allOnce(),
+        scoreGames = scores.all(),
+        noteVersions = versions.all(),
+        attachments = attachments.all(),
+        budgets = plans.allBudgets(),
+        bills = plans.allBills(),
+        savingsGoals = plans.allGoals(),
     )
 
     suspend fun restoreSnapshot(backup: Backup) {
@@ -595,10 +710,25 @@ class AtlasRepository(private val db: AtlasDatabase) {
             money.insertQuick(backup.moneyQuick)
             dayNotes.clear()
             dayNotes.insertAll(backup.dayNotes)
+            scores.clear()
+            scores.insertAll(backup.scoreGames)
+            versions.insertAll(backup.noteVersions) // the items wipe above already took the old ones
+            attachments.clear()
+            attachments.insertAll(backup.attachments)
+            plans.clearBudgets()
+            plans.insertBudgets(backup.budgets)
+            plans.clearBills()
+            plans.insertBills(backup.bills)
+            plans.clearGoals()
+            plans.insertGoals(backup.savingsGoals)
         }
     }
 
     companion object {
+        // newest last, the oldest fall off so the column stays small
+        fun addHistory(history: String?, day: Long, mark: Char): String =
+            (history.orEmpty().split(',').filter { it.isNotBlank() } + "$day:$mark").takeLast(120).joinToString(",")
+
         private val tagPattern = Regex("""(?<![\w#])#([\p{L}\p{N}_-]+)""")
 
         fun findTags(text: String): Set<String> =

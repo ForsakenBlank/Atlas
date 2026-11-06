@@ -33,7 +33,9 @@ Every request carries `action`, `deviceId`, `peerId` (the same id), `name` and `
 
 ## Records
 
-Every row is `{"kind", "uid", "fields"}`. Kinds are `account`, `item`, `subject`, `slot`, `term`, `log`, `event`, `task`, `countdown`, `entry`, `quick`, `daynote` and `theme`. Fields are the row's own columns with any id pointing at another row swapped for that row's uid (`parentId`, `trackerId`, `subjectId`, `folderId`, `accountId`). An item also carries `note`, `sheet`, `tracker` and `tags` when it has them.
+Every row is `{"kind", "uid", "fields"}`. Kinds are `account`, `item`, `subject`, `slot`, `term`, `log`, `event`, `task`, `countdown`, `entry`, `quick`, `daynote`, `theme`, and since 1.1 `game` (a score counter game), `noteversion` (a saved copy of a note), `attachment` (a picture in a note, base64), `budget`, `bill` and `goal` (a savings goal). Fields are the row's own columns with any id pointing at another row swapped for that row's uid (`parentId`, `trackerId`, `subjectId`, `folderId`, `accountId`, `itemId`). A task's `parentId` points at another task (a subtask). An item also carries `note`, `sheet`, `tracker` and `tags` when it has them.
+
+Fields added in 1.1 are left out of the fingerprint while they are empty, so rows made before them keep their fingerprint: a task's `parentId`, `planStart`, `planMinutes` and `history` when null and `stage` when 0, and a tracker's `goalPeriod`, `reminders` and `groupName` when null. A device that does not know the new kinds can leave them out with `accepts`.
 
 A record's **fingerprint** is the first 22 characters of the unpadded url-safe base64 of `SHA-256(kind + canonical(fields without "created" and "updated"))`. Canonical JSON sorts object keys at every level and writes no spaces. `SyncVectorsTest` pins a few values both sides must agree on.
 

@@ -93,6 +93,18 @@ class AndroidPlatform(private val app: AtlasApplication) : Platform {
         return { launcher.launch(arrayOf("application/json", "application/octet-stream", "text/plain")) }
     }
 
+    @Composable
+    override fun rememberOpenBytes(extensions: List<String>, onPicked: (ByteArray?, String?) -> Unit): () -> Unit {
+        val launcher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            val bytes = uri?.let { runCatching { app.contentResolver.openInputStream(it)?.use { s -> s.readBytes() } }.getOrNull() }
+            onPicked(bytes, uri?.lastPathSegment)
+        }
+        val images = extensions.all { it in setOf("png", "jpg", "jpeg", "webp", "gif") }
+        return { launcher.launch(if (images) arrayOf("image/*") else arrayOf("text/csv", "text/comma-separated-values", "text/plain", "application/octet-stream", "*/*")) }
+    }
+
+    override val appDir: java.io.File get() = app.filesDir
+
     private fun writerFor(uri: Uri): FileWriter = { text ->
         withContext(Dispatchers.IO) {
             app.contentResolver.openOutputStream(uri, "wt")?.use { it.write(text.toByteArray()) }

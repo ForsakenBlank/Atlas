@@ -21,6 +21,9 @@ fun Icon(
 ) {
     val style = LocalSettings.current.iconStyle
     val vector = remember(imageVector, style) { restyle(imageVector, style) }
+    // a button around this icon uses the description as its tooltip
+    val label = LocalIconLabel.current
+    if (label != null) androidx.compose.runtime.SideEffect { if (label.value != contentDescription) label.value = contentDescription }
     androidx.compose.material3.Icon(vector, contentDescription, modifier, tint)
 }
 

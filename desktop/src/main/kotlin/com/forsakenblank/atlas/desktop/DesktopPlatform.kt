@@ -17,7 +17,7 @@ import java.awt.datatransfer.StringSelection
 import java.io.File
 import java.net.InetAddress
 
-class DesktopPlatform(dataDir: File) : Platform {
+class DesktopPlatform(private val dataDir: File) : Platform {
 
     override val kind = DeviceKind.PC
 
@@ -82,7 +82,38 @@ class DesktopPlatform(dataDir: File) : Platform {
             }
         }
     }
+
+    @Composable
+    override fun rememberOpenBytes(extensions: List<String>, onPicked: (ByteArray?, String?) -> Unit): () -> Unit {
+        val latest = rememberUpdatedState(onPicked)
+        return {
+            io.launch {
+                val file = FileDialogs.open(extensions)
+                val bytes = file?.let { runCatching { bytesOf(it) }.getOrNull() }
+                withContext(Dispatchers.Main) { latest.value(bytes, file?.name) }
+            }
+        }
+    }
+
+    override val appDir: File get() = dataDir
+
+    // Main.kt draws a window for every route in here
+    val windows = androidx.compose.runtime.mutableStateListOf<Pair<String, String>>()
+
+    override val canOpenWindows: Boolean get() = true
+
+    override fun openWindow(route: String, title: String) {
+        if (windows.none { it.first == route }) windows += route to title
+    }
+
+    val popups = androidx.compose.runtime.mutableStateListOf<com.forsakenblank.atlas.platform.CornerPopup>()
+
+    override fun showPopup(popup: com.forsakenblank.atlas.platform.CornerPopup) {
+        popups += popup
+    }
 }
+
+private fun bytesOf(file: File): ByteArray = file.readBytes()
 
 private fun writerFor(file: File): FileWriter = { text -> withContext(Dispatchers.IO) { file.writeText(text) } }
 

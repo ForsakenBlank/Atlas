@@ -68,6 +68,12 @@ interface SyncDao {
     @Upsert suspend fun entry(entry: MoneyEntry): Long
     @Upsert suspend fun quick(quick: MoneyQuick): Long
     @Upsert suspend fun dayNote(note: DayNote)
+    @Upsert suspend fun game(game: ScoreGame): Long
+    @Upsert suspend fun version(version: NoteVersion): Long
+    @Upsert suspend fun attachment(attachment: Attachment): Long
+    @Upsert suspend fun budget(budget: MoneyBudget): Long
+    @Upsert suspend fun bill(bill: MoneyBill): Long
+    @Upsert suspend fun goal(goal: SavingsGoal): Long
 
     @Query("DELETE FROM trackers WHERE itemId = :itemId") suspend fun dropTracker(itemId: Long)
     @Query("DELETE FROM note_bodies WHERE itemId = :itemId") suspend fun dropNote(itemId: Long)
@@ -89,4 +95,10 @@ interface SyncDao {
     @Query("DELETE FROM money_entries WHERE id = :id") suspend fun deleteEntry(id: Long)
     @Query("DELETE FROM money_quick WHERE id = :id") suspend fun deleteQuick(id: Long)
     @Query("DELETE FROM day_notes WHERE day = :day") suspend fun deleteDayNote(day: Long)
+    @Query("DELETE FROM score_games WHERE id = :id") suspend fun deleteGame(id: Long)
+    @Query("DELETE FROM note_versions WHERE id = :id") suspend fun deleteVersion(id: Long)
+    @Query("DELETE FROM attachments WHERE id = :id") suspend fun deleteAttachment(id: Long)
+    @Query("DELETE FROM money_budgets WHERE id = :id") suspend fun deleteBudget(id: Long)
+    @Query("DELETE FROM money_bills WHERE id = :id") suspend fun deleteBill(id: Long)
+    @Query("DELETE FROM savings_goals WHERE id = :id") suspend fun deleteGoal(id: Long)
 }

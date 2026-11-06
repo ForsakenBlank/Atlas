@@ -31,9 +31,16 @@ data class Backup(
     val moneyQuick: List<MoneyQuick> = emptyList(),
     // added in version 6, version 8 gives each a mood
     val dayNotes: List<DayNote> = emptyList(),
+    // added in version 10
+    val scoreGames: List<ScoreGame> = emptyList(),
+    val noteVersions: List<NoteVersion> = emptyList(),
+    val attachments: List<Attachment> = emptyList(),
+    val budgets: List<MoneyBudget> = emptyList(),
+    val bills: List<MoneyBill> = emptyList(),
+    val savingsGoals: List<SavingsGoal> = emptyList(),
 ) {
     companion object {
-        const val CURRENT_VERSION = 9
+        const val CURRENT_VERSION = 10
     }
 }
 

@@ -59,6 +59,8 @@ kotlin {
             }
         }
         val desktopMain by getting {
+            // fonts and anything else both the phone and the pc bundle
+            resources.srcDir("src/bundled")
             kotlin.srcDir(sharedDir)
             kotlin.srcDir(generateVersion)
             dependencies {
@@ -69,6 +71,8 @@ kotlin {
         }
         val desktopTest by getting {
             dependencies {
+                // the screenshot check draws real frames, which needs skia for this machine
+                implementation(compose.desktop.currentOs)
                 implementation(libs.junit)
                 implementation(libs.kotlinx.coroutines.test)
             }
@@ -84,6 +88,9 @@ android {
         minSdk = 26
     }
 
+    // the phone reads the same bundled fonts as assets
+    sourceSets["main"].assets.srcDir("src/bundled")
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -94,4 +101,9 @@ dependencies {
     // room writes its database code separately for each target
     add("kspAndroid", libs.androidx.room.compiler)
     add("kspDesktop", libs.androidx.room.compiler)
+}
+
+// ./gradlew :shared:desktopTest -Patlas.screenshots=some/folder draws the app at several window widths into that folder
+tasks.withType<Test>().configureEach {
+    providers.gradleProperty("atlas.screenshots").orNull?.let { systemProperty("atlas.screenshots", it) }
 }

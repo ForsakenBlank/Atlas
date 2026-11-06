@@ -34,7 +34,7 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
 import com.forsakenblank.atlas.ui.common.Icon
-import androidx.compose.material3.IconButton
+import com.forsakenblank.atlas.ui.common.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme

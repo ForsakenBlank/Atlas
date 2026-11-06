@@ -36,6 +36,19 @@ object FileDialogs {
         return answer.orElse { awt(FileDialog.LOAD, null) }.file()
     }
 
+    // any file with one of these endings, like pictures or a bank's csv
+    fun open(extensions: List<String>): File? {
+        val home = System.getProperty("user.home")
+        val globs = extensions.joinToString(" ") { "*.$it" }
+        val answer = if (isWindows()) {
+            Answer.NoTool
+        } else {
+            ask("zenity", "--file-selection", "--title=Choose a file", "--file-filter=$globs | $globs", "--file-filter=All files | *")
+                .orElse { ask("kdialog", "--getopenfilename", home, globs) }
+        }
+        return answer.orElse { awt(FileDialog.LOAD, null, "Choose a file") }.file()
+    }
+
     // only moves on to the next picker when this one is not installed, a cancel stays a cancel
     private fun Answer.orElse(next: () -> Answer): Answer = if (this == Answer.NoTool) next() else this
 
@@ -51,8 +64,8 @@ object FileDialogs {
         }.getOrDefault(Answer.NoTool)
     }
 
-    private fun awt(mode: Int, suggestedName: String?): Answer {
-        val dialog = FileDialog(null as Frame?, if (mode == FileDialog.SAVE) "Save a backup" else "Choose a backup", mode)
+    private fun awt(mode: Int, suggestedName: String?, title: String? = null): Answer {
+        val dialog = FileDialog(null as Frame?, title ?: if (mode == FileDialog.SAVE) "Save a backup" else "Choose a backup", mode)
         if (suggestedName != null) dialog.file = suggestedName
         dialog.isVisible = true
         val name = dialog.file ?: return Answer.Cancelled

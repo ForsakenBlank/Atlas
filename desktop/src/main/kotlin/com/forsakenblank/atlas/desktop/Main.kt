@@ -17,6 +17,11 @@ import com.forsakenblank.atlas.AtlasApp
 import com.forsakenblank.atlas.platform.buildAtlasDatabase
 import com.forsakenblank.atlas.platform.settingsDataStore
 import com.forsakenblank.atlas.ui.AtlasContent
+import com.forsakenblank.atlas.ui.AtlasThemed
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.key
+import androidx.compose.ui.Modifier
 import java.awt.Dimension
 import java.awt.Toolkit
 import java.io.File
@@ -54,22 +59,77 @@ fun main() {
         val settings by app.settings.collectAsState()
         val iconFile = "atlas-${settings?.appIcon?.file ?: "dark"}.png"
 
-        Window(
-            onCloseRequest = {
-                WindowMemory.save(dataDir, state)
-                exitApplication()
-            },
-            state = state,
-            title = "Atlas",
-            icon = painterResource(iconFile),
-            // escape and the mouse back button work like the phone's back gesture
-            onPreviewKeyEvent = { event ->
-                event.type == KeyEventType.KeyDown && event.key == Key.Escape && platform.back.handle()
-            },
-        ) {
-            window.minimumSize = Dimension(360, 520)
-            platform.back.watchMouse(window)
-            AtlasContent(app)
+        val native = settings?.nativeTitleBar ?: false
+        // the frame can not change on an open window, so switching it opens the window again
+        key(native) {
+            Window(
+                onCloseRequest = {
+                    WindowMemory.save(dataDir, state)
+                    exitApplication()
+                },
+                state = state,
+                title = "Atlas",
+                icon = painterResource(iconFile),
+                undecorated = !native,
+                // escape and the mouse back button work like the phone's back gesture
+                onPreviewKeyEvent = { event ->
+                    event.type == KeyEventType.KeyDown && event.key == Key.Escape && platform.back.handle()
+                },
+            ) {
+                window.minimumSize = Dimension(360, 520)
+                platform.back.watchMouse(window)
+                Box(Modifier.fillMaxSize()) {
+                    AtlasContent(
+                        app,
+                        titleBar = if (native) null else {
+                            {
+                                TitleBar(state, "Atlas", onJump = { app.launches.tryEmit(com.forsakenblank.atlas.Launch.PALETTE) }, onClose = {
+                                    WindowMemory.save(dataDir, state)
+                                    exitApplication()
+                                })
+                            }
+                        },
+                    )
+                    if (!native) ResizeEdges(window, state)
+                }
+            }
+        }
+
+        // notes and sheets opened in a window of their own
+        platform.windows.toList().forEach { (route, title) ->
+            key(route) {
+                Window(
+                    onCloseRequest = { platform.windows.removeAll { it.first == route } },
+                    title = "$title - Atlas",
+                    icon = painterResource(iconFile),
+                    state = rememberWindowState(size = DpSize(560.dp, 720.dp)),
+                ) {
+                    window.minimumSize = Dimension(360, 400)
+                    AtlasContent(app, detachedRoute = route)
+                }
+            }
+        }
+
+        // tracker reminders and finished timers pop up in the bottom right corner, Luminescent style
+        platform.popups.toList().forEachIndexed { index, popup ->
+            key(popup) {
+                val screen = Toolkit.getDefaultToolkit().screenSize
+                Window(
+                    onCloseRequest = { platform.popups.remove(popup) },
+                    title = popup.title,
+                    undecorated = true,
+                    transparent = true,
+                    alwaysOnTop = true,
+                    focusable = false,
+                    resizable = false,
+                    state = rememberWindowState(
+                        size = DpSize(360.dp, 150.dp),
+                        position = WindowPosition((screen.width - 380).dp, (screen.height - 200 - index * 160).dp),
+                    ),
+                ) {
+                    AtlasThemed(app) { CornerPopupCard(popup) { platform.popups.remove(popup) } }
+                }
+            }
         }
 
         if (isWindows()) WindowsTray(platform, onOpen = { state.isMinimized = false }, onQuit = {

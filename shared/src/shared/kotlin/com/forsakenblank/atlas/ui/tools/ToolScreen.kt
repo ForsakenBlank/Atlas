@@ -19,9 +19,9 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.Remove
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalIconButton
+import com.forsakenblank.atlas.ui.common.FilledTonalIconButton
 import com.forsakenblank.atlas.ui.common.Icon
-import androidx.compose.material3.IconButton
+import com.forsakenblank.atlas.ui.common.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
@@ -77,6 +77,16 @@ fun ToolScreen(toolId: String, navigator: AtlasNavigator) {
                     Tool.DATES -> DatesTool()
                     Tool.COUNTER -> CounterTool()
                     Tool.STOPWATCH -> StopwatchTool()
+                    Tool.SCORE -> androidx.compose.runtime.LaunchedEffect(Unit) {
+                        navigator.back()
+                        navigator.openSection(com.forsakenblank.atlas.data.Section.SCORE, isTab = false)
+                    }
+                    Tool.TIMERS -> TimersTool()
+                    Tool.WORLD_CLOCK -> WorldClockTool()
+                    Tool.TEAMS -> TeamsTool()
+                    Tool.WHEEL -> WheelTool()
+                    Tool.BRACKET -> BracketTool()
+                    Tool.BEST_VALUE -> BestValueTool()
                 }
             }
         }
