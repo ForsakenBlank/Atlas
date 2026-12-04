@@ -1,5 +1,28 @@
 # Changelog
 
+## 1.0.5
+
+**Update both the phone and the PC.**
+
+* **Sync works like Prism now**: the PC hosts ("Let a phone connect" on the PC's Sync page) and the phone connects.
+  The phone no longer has a hosting switch. Each device remembers where it was up to with the other, so only what
+  changed since the last sync is listed, under "From the PC to this phone" and "From this phone to the PC", in
+  groups you can tick, untick or open with Show. There is no "needs a decision" step any more: something changed on
+  both shows up both ways with the newer one ticked, and ticking one unticks the other. An unticked change is skipped
+  for good, while something new that was unticked is offered again next time. Deleting something on one device
+  deletes it on the other, unless it was changed there since. Leaving the Sync page no longer stops a sync.
+* **Compare trackers**: on a tracker's chart tap Compare and pick other trackers to draw their lines on top, each in
+  its own colour with a key underneath. Each line has its own scale so trends line up; turn on Same scale to compare
+  amounts.
+* **Average lines**: tap Average on a chart to show each point as the average of the last few days, months or years,
+  and drag the slider to choose how many (2 to 30).
+* **Archive trackers**: archive a tracker from its ⋮ menu or by selecting it on Track. It leaves Home, Track, Habits
+  and Insights and isn't tracked any more, but its history stays and its charts cover just the days it was tracked.
+  Archived trackers are listed at the bottom of Track and stay there until you unarchive or delete them. They still
+  show on the calendar on the days they were tracked.
+* **Faster tracker history**: the list of logs under a tracker's chart loads more as you scroll instead of stopping
+  at 200.
+
 ## 1.0.4
 
 * **Sync fix**: syncing no longer fails with "couldn't save what the other device sent (Error code: 19...)" after

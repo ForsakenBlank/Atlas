@@ -24,6 +24,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AddHome
+import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.foundation.clickable
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.ui.graphics.Color
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Insights
 import androidx.compose.material.icons.outlined.VisibilityOff
@@ -73,6 +80,11 @@ import kotlinx.coroutines.launch
 
 class TrackViewModel(private val repo: AtlasRepository) : ViewModel() {
     val trackers = todaySummaries(repo).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    val archived = repo.archivedTrackers().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    fun archive(ids: Set<Long>, archived: Boolean) {
+        viewModelScope.launch { repo.setArchived(ids, archived) }
+    }
 
     fun trash(ids: Set<Long>) {
         viewModelScope.launch { repo.moveToTrash(ids) }
@@ -91,6 +103,8 @@ class TrackViewModel(private val repo: AtlasRepository) : ViewModel() {
 fun TrackScreen(navigator: AtlasNavigator) {
     val vm = atlasViewModel { TrackViewModel(it.repository) }
     val trackers by vm.trackers.collectAsStateWithLifecycle()
+    val archived by vm.archived.collectAsStateWithLifecycle()
+    var archivedOpen by remember { mutableStateOf(false) }
     val settings = LocalSettings.current
     val tap = rememberTrackerTap()
     var creating by remember { mutableStateOf(false) }
@@ -121,7 +135,7 @@ fun TrackScreen(navigator: AtlasNavigator) {
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            if (trackers.isEmpty()) {
+            if (trackers.isEmpty() && archived.isEmpty()) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     EmptyState(
                         icon = Icons.Outlined.Insights,
@@ -129,7 +143,7 @@ fun TrackScreen(navigator: AtlasNavigator) {
                         body = "A tracker counts, ticks off or times anything. Tap it once to log.",
                     )
                 }
-            } else {
+            } else if (trackers.isNotEmpty()) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Text(
                         if (holdToSelect) "Tap to log, hold to select. Open one to see its stats and history." else "Tap to log, hold to see stats and history.",
@@ -152,6 +166,34 @@ fun TrackScreen(navigator: AtlasNavigator) {
                     selecting = selecting,
                     selected = summary.id in selected,
                 )
+            }
+            if (archived.isNotEmpty()) {
+                item(span = { GridItemSpan(maxLineSpan) }, key = "archived-header") {
+                    ListItem(
+                        modifier = Modifier.clickable { archivedOpen = !archivedOpen },
+                        leadingContent = { Icon(Icons.Outlined.Archive, contentDescription = null) },
+                        headlineContent = { Text("Archived (${archived.size})") },
+                        supportingContent = { Text("Not tracked any more. Their history stays until you delete them.") },
+                        trailingContent = { Icon(if (archivedOpen) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, contentDescription = if (archivedOpen) "Hide" else "Show") },
+                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                    )
+                }
+                if (archivedOpen) {
+                    items(archived, key = { "archived-${it.item.id}" }, span = { GridItemSpan(maxLineSpan) }) { t ->
+                        ListItem(
+                            modifier = Modifier.clickable { navigator.openTracker(t.item.id) },
+                            headlineContent = { Text(t.item.name) },
+                            supportingContent = { Text(t.tracker.kind.label) },
+                            trailingContent = {
+                                TextButton(onClick = {
+                                    vm.archive(setOf(t.item.id), false)
+                                    announce("${t.item.name} is tracked again") { vm.archive(setOf(t.item.id), true) }
+                                }) { Text("Unarchive") }
+                            },
+                            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                        )
+                    }
+                }
             }
         }
 
@@ -182,6 +224,12 @@ fun TrackScreen(navigator: AtlasNavigator) {
                         contentDescription = if (allOnHome) "Take off Home" else "Add to Home",
                     )
                 }
+                IconButton(onClick = {
+                    val ids = selected
+                    selected = emptySet()
+                    vm.archive(ids, true)
+                    announce(if (ids.size == 1) "Archived 1 tracker" else "Archived ${ids.size} trackers") { vm.archive(ids, false) }
+                }) { Icon(Icons.Outlined.Archive, contentDescription = "Archive") }
                 IconButton(onClick = { confirmTrash = true }) { Icon(Icons.Outlined.Delete, contentDescription = "Move to trash") }
             }
         } else {

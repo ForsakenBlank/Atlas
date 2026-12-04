@@ -107,7 +107,8 @@ class CalendarViewModel(private val repo: AtlasRepository) : ViewModel() {
             repo.eventsBetween(from, to),
             repo.tasks(),
             repo.logsBetween(from, to),
-            repo.trackers(),
+            // archived trackers still show on the days they were tracked
+            repo.everyTracker(),
             timetable,
         ) { events, tasks, logs, trackers, extras ->
             CalendarData(

@@ -135,10 +135,12 @@ class SyncManager(private val app: AtlasApp) {
                 _hostStatus.value = SyncStatus("Comparing with $name…")
                 val peerId = request.str("peerId").orEmpty()
                 val mine = store.records()
-                val base = baselineFor(peerId)
+                val point = baselineFor(peerId)
                 buildJsonObject {
                     put("records", json.encodeToJsonElement(records, mine))
-                    put("baseDigest", baselineDigest(base))
+                    // this device's own sync point with the one connecting, so it can tell what changed here
+                    put("point", json.encodeToJsonElement(baselines, point))
+                    put("baseDigest", baselineDigest(point))
                 }
             }
             "apply" -> {
@@ -150,8 +152,8 @@ class SyncManager(private val app: AtlasApp) {
                 val deletes = json.decodeFromJsonElement(refs, request.getValue("deletes"))
                 val links = json.decodeFromJsonElement(relinks, request.getValue("relinks"))
                 store.apply(upserts, deletes, links)
-                val baseline = json.decodeFromJsonElement(baselines, request.getValue("baseline"))
-                savePeer(Peer(request.str("peerId").orEmpty(), name, request.str("kind") ?: "Device"), null, baseline)
+                // the sync point is what this device holds now, whatever the other one remembers
+                savePeer(Peer(request.str("peerId").orEmpty(), name, request.str("kind") ?: "Device"), null, ownPoint())
                 if (syncId.isNotEmpty()) applied += syncId
                 val count = upserts.size + deletes.size
                 _hostStatus.value = SyncStatus("Synced with $name" + if (count > 0) " · ${changes(count)} received" else " · nothing new")
@@ -181,26 +183,30 @@ class SyncManager(private val app: AtlasApp) {
             // a device that only keeps some things, like Luminescent's notes and timers, says so up front,
             // everything else stays out of the comparison so it is never mistaken for deleted over there
             val mine = Scope.from(hello["accepts"]).filter(store.records())
-            val saved = baselineFor(peer.deviceId)
-            // both sides remember the same state after a sync, when they disagree the safe thing is to compare from scratch
-            val base = if (baselineDigest(saved) == answer.str("baseDigest")) saved else emptyMap()
-            val plan = withContext(Dispatchers.Default) { SyncPlanner.plan(mine, theirs, base) }
+            val minePoint = baselineFor(peer.deviceId)
+            // a newer Atlas sends its own sync point. Luminescent and older versions keep what was sent to them last
+            // time, which is this device's point, so that stands in for theirs when it is still the same
+            val theirPoint = (answer["point"] as? JsonObject)?.let { runCatching { json.decodeFromJsonElement(baselines, it) }.getOrNull() }
+                ?: if (baselineDigest(minePoint) == answer.str("baseDigest")) minePoint else emptyMap()
+            val plan = withContext(Dispatchers.Default) { SyncPlanner.plan(mine, theirs, minePoint, theirPoint) }
+            val firstTime = minePoint.isEmpty() && theirPoint.isEmpty()
             app.updateSettings { it.copy(lastSyncAddress = address.trim()) }
             session = Session(address, key, peer, plan)
             val names = (theirs + mine)
                 .filter { it.kind == Kind.ITEM || it.kind == Kind.ACCOUNT || it.kind == Kind.SUBJECT }
                 .associate { it.uid to (it.text("name") ?: "") }
-            _client.value = ClientStep.Review(peer, plan, firstTime = base.isEmpty(), names = names)
+            _client.value = ClientStep.Review(peer, plan, firstTime = firstTime, names = names)
         } catch (e: Exception) {
             _client.value = ClientStep.Failed(e.message ?: "Sync failed")
         }
     }
 
-    suspend fun run(choices: Map<String, Choice>) {
+    // ticked: plan item key to whether it is ticked, anything missing takes its default
+    suspend fun run(ticked: Map<String, Boolean>) {
         val current = session ?: return
         val peer = current.peer
         try {
-            val result = withContext(Dispatchers.Default) { current.plan.resolve(choices, "from ${peer.name}") }
+            val result = withContext(Dispatchers.Default) { current.plan.resolve(ticked) }
             _client.value = ClientStep.Working(SyncStatus("Saving here…"))
             // this side first, if sending fails nothing is remembered and the same changes are offered again
             try {
@@ -210,6 +216,7 @@ class SyncManager(private val app: AtlasApp) {
                 val detail = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
                 throw SyncException("The $me couldn't save what the ${peer.name} sent ($detail). Nothing was changed on either device.")
             }
+            val point = ownPoint()
 
             val request = buildJsonObject {
                 put("action", "apply")
@@ -218,12 +225,12 @@ class SyncManager(private val app: AtlasApp) {
                 put("upserts", json.encodeToJsonElement(records, result.remoteUpserts))
                 put("deletes", json.encodeToJsonElement(refs, result.remoteDeletes))
                 put("relinks", json.encodeToJsonElement(relinks, result.relinks))
-                put("baseline", json.encodeToJsonElement(baselines, result.baseline))
+                put("baseline", json.encodeToJsonElement(baselines, point))
             }
             SyncWire.call(current.address, current.key, request) { fraction ->
                 _client.value = ClientStep.Working(SyncStatus("Sending to the ${peer.name}…", fraction))
             }
-            savePeer(peer, current.address, result.baseline)
+            savePeer(peer, current.address, point)
 
             val here = result.localUpserts.size + result.localDeletes.size
             val there = result.remoteUpserts.size + result.remoteDeletes.size
@@ -266,6 +273,9 @@ class SyncManager(private val app: AtlasApp) {
         put("name", app.platform.deviceName)
         put("kind", app.platform.kind.label)
     }
+
+    // every row here as it is right now, kept as the sync point with the device just synced with
+    private suspend fun ownPoint(): Map<String, String> = store.records().associate { it.key to it.hash }
 
     private suspend fun baselineFor(peerId: String): Map<String, String> =
         dao.peer(peerId)?.baseline?.let { runCatching { json.decodeFromString(baselines, it) }.getOrNull() } ?: emptyMap()

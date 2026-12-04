@@ -1,6 +1,7 @@
 package com.forsakenblank.atlas.ui.sync
 
 import com.forsakenblank.atlas.sync.Change
+import com.forsakenblank.atlas.sync.Direction
 import com.forsakenblank.atlas.sync.Kind
 import com.forsakenblank.atlas.sync.PlanItem
 import com.forsakenblank.atlas.sync.SyncRecord
@@ -15,10 +16,7 @@ class Labels(private val names: Map<String, String>, private val currency: Strin
     private val dayFormat = DateTimeFormatter.ofPattern("EEE d MMM yyyy")
 
     // the version that is about to be written somewhere, the one people care about
-    private fun shown(item: PlanItem): SyncRecord? = when (item.change) {
-        Change.NEW_HERE, Change.CHANGED_HERE, Change.GONE_HERE, Change.CHANGED_HERE_GONE_THERE -> item.mine ?: item.theirs
-        else -> item.theirs ?: item.mine
-    }
+    private fun shown(item: PlanItem): SyncRecord? = item.sent ?: item.mine ?: item.theirs
 
     fun category(item: PlanItem): String = when (item.kind) {
         Kind.ITEM -> if (shown(item)?.obj("tracker") != null) "Trackers" else "Notes, sheets and folders"
@@ -44,17 +42,11 @@ class Labels(private val names: Map<String, String>, private val currency: Strin
     }
 
     fun detail(item: PlanItem): String {
+        val there = if (item.direction == Direction.IN) "the $peer" else "this device"
         val what = when (item.change) {
-            Change.NEW_THERE -> "New on the $peer"
-            Change.CHANGED_THERE -> "Changed on the $peer"
-            Change.GONE_THERE -> "Deleted on the $peer"
-            Change.NEW_HERE -> "New on this device"
-            Change.CHANGED_HERE -> "Changed on this device"
-            Change.GONE_HERE -> "Deleted on this device"
-            Change.BOTH_CHANGED -> "Changed on both"
-            Change.BOTH_NEW -> "Made on both, a little differently"
-            Change.CHANGED_HERE_GONE_THERE -> "Changed here, deleted on the $peer"
-            Change.GONE_HERE_CHANGED_THERE -> "Deleted here, changed on the $peer"
+            Change.NEW -> "new"
+            Change.CHANGED -> if (item.paired) "changed on both, ticking this unticks the other way" else "changed on $there"
+            Change.DELETED -> if (item.default) "deleted on $there" else "deleted on $there, changed on the other since"
         }
         val r = shown(item) ?: return what
         val extra = when (item.kind) {

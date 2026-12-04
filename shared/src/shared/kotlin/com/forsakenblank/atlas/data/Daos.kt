@@ -150,6 +150,26 @@ interface TrackerDao {
     )
     fun trackers(): Flow<List<TrackerWithItem>>
 
+    // archived trackers stop being tracked day to day but keep their history
+    @Transaction
+    @Query(
+        """
+        SELECT * FROM items WHERE type = 'TRACKER' AND deletedAt IS NULL AND archived = 1
+        ORDER BY name COLLATE NOCASE
+        """
+    )
+    fun archivedTrackers(): Flow<List<TrackerWithItem>>
+
+    // active and archived, for the calendar and comparing charts
+    @Transaction
+    @Query(
+        """
+        SELECT * FROM items WHERE type = 'TRACKER' AND deletedAt IS NULL
+        ORDER BY archived, sortOrder, name COLLATE NOCASE
+        """
+    )
+    fun everyTracker(): Flow<List<TrackerWithItem>>
+
     @Transaction
     @Query("SELECT * FROM items WHERE id = :id")
     fun observeTracker(id: Long): Flow<TrackerWithItem?>

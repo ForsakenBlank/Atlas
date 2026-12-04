@@ -17,7 +17,6 @@ import com.forsakenblank.atlas.platform.Platform
 import com.forsakenblank.atlas.platform.ReminderHost
 import com.forsakenblank.atlas.platform.buildAtlasDatabase
 import com.forsakenblank.atlas.platform.settingsDataStore
-import com.forsakenblank.atlas.sync.Choice
 import com.forsakenblank.atlas.sync.ClientStep
 import com.forsakenblank.atlas.util.Reminder
 import kotlinx.coroutines.runBlocking
@@ -61,7 +60,7 @@ class SyncRepeatTest {
             assertTrue("expected a review, got $review", review is ClientStep.Review)
             val choices = if (random == null) emptyMap() else (review as ClientStep.Review).plan.items
                 .filter { random.nextInt(3) == 0 }
-                .associate { it.key to if (it.canKeepBoth) Choice.entries.random(random) else listOf(Choice.THEIRS, Choice.MINE, Choice.SKIP).random(random) }
+                .associate { it.key to random.nextBoolean() }
             client.sync.run(choices)
             val done = client.sync.client.value
             assertTrue("expected done, got $done (host: ${host.sync.hostStatus.value?.text})", done is ClientStep.Done)
@@ -149,6 +148,65 @@ class SyncRepeatTest {
             sync(client, host)
             assertEquals(client.names(), host.names())
         }
+    }
+
+    // like Prism: an unticked change is skipped for good, it is not offered again
+    @Test
+    fun anUntickedChangeIsNotOfferedAgain() = runBlocking {
+        val phone = device("phone-u", DeviceKind.PHONE)
+        val pc = device("pc-u", DeviceKind.PC)
+        val note = phone.repository.createNote(null, "Shopping")
+        sync(phone, pc)
+
+        pc.repository.saveNote(pc.named("Shopping").id, "Shopping", "milk")
+        pc.sync.startHosting(port = 0)
+        try {
+            val info = pc.sync.host.value!!
+            phone.sync.connect("127.0.0.1:${info.port}", info.code)
+            val review = phone.sync.client.value as ClientStep.Review
+            val item = review.plan.incoming.single()
+            phone.sync.run(mapOf(item.key to false))
+            assertTrue(phone.sync.client.value is ClientStep.Done)
+        } finally {
+            pc.sync.stopHosting()
+        }
+        assertEquals("", phone.repository.snapshot().notes.first { it.itemId == note }.text)
+
+        pc.sync.startHosting(port = 0)
+        try {
+            val info = pc.sync.host.value!!
+            phone.sync.connect("127.0.0.1:${info.port}", info.code)
+            val review = phone.sync.client.value as ClientStep.Review
+            assertTrue(review.plan.items.isEmpty())
+            phone.sync.reset()
+        } finally {
+            pc.sync.stopHosting()
+        }
+    }
+
+    @Test
+    fun anEditOnBothShowsBothWaysAndTheNewerWins() = runBlocking {
+        val phone = device("phone-b2", DeviceKind.PHONE)
+        val pc = device("pc-b2", DeviceKind.PC)
+        val note = phone.repository.createNote(null, "Plan")
+        sync(phone, pc)
+
+        phone.repository.saveNote(note, "Plan", "phone text")
+        Thread.sleep(5)
+        pc.repository.saveNote(pc.named("Plan").id, "Plan", "pc text")
+        pc.sync.startHosting(port = 0)
+        try {
+            val info = pc.sync.host.value!!
+            phone.sync.connect("127.0.0.1:${info.port}", info.code)
+            val review = phone.sync.client.value as ClientStep.Review
+            assertEquals(1, review.plan.incoming.size)
+            assertEquals(1, review.plan.outgoing.size)
+            assertTrue(review.plan.incoming.single().default)
+            phone.sync.run(emptyMap())
+        } finally {
+            pc.sync.stopHosting()
+        }
+        assertEquals("pc text", phone.repository.snapshot().notes.first { it.itemId == note }.text)
     }
 
     // random use of both devices, every sync in between has to work

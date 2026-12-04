@@ -62,3 +62,25 @@ fun periodAverages(total: Double, from: LocalDate, to: LocalDate): PeriodAverage
     val years = to.year - from.year + 1
     return PeriodAverages(total / days, total / months, total / years)
 }
+
+// the same kind of bucket, n steps further back (a whole month or year, even if this one was cut short)
+fun shiftBucket(bucket: ClosedRange<LocalDate>, group: ChartGroup, n: Int): ClosedRange<LocalDate> = when (group) {
+    ChartGroup.DAY -> bucket.start.minusDays(n.toLong()).let { it..it }
+    ChartGroup.MONTH -> YearMonth.from(bucket.start).minusMonths(n.toLong()).let { it.atDay(1)..it.atEndOfMonth() }
+    ChartGroup.YEAR -> (bucket.start.year - n).let { LocalDate.of(it, 1, 1)..LocalDate.of(it, 12, 31) }
+}
+
+// each point becomes the average of itself and the window - 1 before it, buckets with no value are left out
+fun rollingAverage(
+    buckets: List<ClosedRange<LocalDate>>,
+    group: ChartGroup,
+    window: Int,
+    valueOf: (ClosedRange<LocalDate>) -> Double?,
+): List<Double> {
+    val memo = HashMap<LocalDate, Double?>()
+    fun cached(range: ClosedRange<LocalDate>) = memo.getOrPut(range.start) { valueOf(range) }
+    return buckets.map { bucket ->
+        val values = (0 until window.coerceAtLeast(1)).mapNotNull { k -> cached(if (k == 0) bucket else shiftBucket(bucket, group, k)) }
+        if (values.isEmpty()) 0.0 else values.average()
+    }
+}

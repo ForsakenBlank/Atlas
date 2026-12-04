@@ -25,6 +25,7 @@ import com.forsakenblank.atlas.platform.buildAtlasDatabase
 import com.forsakenblank.atlas.platform.settingsDataStore
 import com.forsakenblank.atlas.sync.ClientStep
 import com.forsakenblank.atlas.util.Reminder
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -148,6 +149,29 @@ class SyncEndToEndTest {
         // and a second time with nothing new
         syncFrom(phone, pc)
         assertEquals(phone.counts(), pc.counts())
+    }
+
+    @Test
+    fun anArchivedTrackerLeavesTheDailyListButKeepsItsHistory() = runBlocking {
+        val phone = device("phone", DeviceKind.PHONE)
+        val r = phone.repository
+        val id = r.createTracker("Guitar", TrackerKind.TIMER, null, null, null, null, true)
+        r.logDuration(id, 1_000, 600)
+        r.setArchived(listOf(id), true)
+
+        assertTrue(r.trackers().first().none { it.item.id == id })
+        assertEquals(listOf(id), r.archivedTrackers().first().map { it.item.id })
+        assertEquals(1, r.logs(id).first().size)
+
+        // it travels to the other device archived
+        val pc = device("pc", DeviceKind.PC)
+        pc.sync.startHosting(port = 0)
+        syncFrom(phone, pc)
+        assertEquals(listOf("Guitar"), pc.repository.archivedTrackers().first().map { it.item.name })
+        assertEquals(600L, pc.secondsLogged())
+
+        r.setArchived(listOf(id), false)
+        assertTrue(r.trackers().first().any { it.item.id == id })
     }
 
     @Test

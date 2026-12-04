@@ -1,7 +1,7 @@
 package com.forsakenblank.atlas
 
 import com.forsakenblank.atlas.sync.Change
-import com.forsakenblank.atlas.sync.Choice
+import com.forsakenblank.atlas.sync.Direction
 import com.forsakenblank.atlas.sync.Kind
 import com.forsakenblank.atlas.sync.Scope
 import com.forsakenblank.atlas.sync.SyncPlanner
@@ -34,57 +34,78 @@ class SyncPlanTest {
         val before = log("l0", "t1", 1_000, 600)
         val onPc = log("l1", "t1", 2_000, 600)
         val onPhone = log("l2", "t1", 3_000, 300)
+        val point = baseOf(reading, before)
 
-        val plan = SyncPlanner.plan(
-            mine = listOf(reading, before, onPhone),
-            theirsIn = listOf(reading, before, onPc),
-            base = baseOf(reading, before),
-        )
-        val result = plan.resolve(emptyMap(), "copy")
+        val plan = SyncPlanner.plan(listOf(reading, before, onPhone), listOf(reading, before, onPc), point, point)
+        val result = plan.resolve(emptyMap())
 
         // the phone gets the pc's 10 minutes and the pc gets the phone's 5, nothing is replaced
         assertEquals(listOf("l1"), result.localUpserts.map { it.uid })
         assertEquals(listOf("l2"), result.remoteUpserts.map { it.uid })
         assertTrue(result.localDeletes.isEmpty() && result.remoteDeletes.isEmpty())
-        assertEquals(setOf("item/t1", "log/l0", "log/l1", "log/l2"), result.baseline.keys)
     }
 
     @Test
     fun deletesOnOneSideReachTheOther() {
         val reading = tracker("t1")
         val gone = log("l1", "t1", 1_000, 60)
-        val plan = SyncPlanner.plan(listOf(reading), listOf(reading, gone), baseOf(reading, gone))
+        val point = baseOf(reading, gone)
+        val plan = SyncPlanner.plan(listOf(reading), listOf(reading, gone), point, point)
 
-        assertEquals(Change.GONE_HERE, plan.items.single().change)
-        val result = plan.resolve(emptyMap(), "copy")
-        assertEquals(listOf("l1"), result.remoteDeletes.map { it.uid })
-        assertTrue("log/l1" !in result.baseline)
+        val item = plan.items.single()
+        assertEquals(Direction.OUT, item.direction)
+        assertEquals(Change.DELETED, item.change)
+        assertEquals(listOf("l1"), plan.resolve(emptyMap()).remoteDeletes.map { it.uid })
     }
 
     @Test
-    fun editsOnBothSidesAreAConflictAndTheNewerOneIsPicked() {
+    fun editsOnBothSidesShowBothWaysWithTheNewerOneTicked() {
         val old = record(Kind.ITEM, "n1", "type" to "NOTE", "name" to "Shopping", "updated" to 1)
         val mine = record(Kind.ITEM, "n1", "type" to "NOTE", "name" to "Shopping list", "updated" to 5)
         val theirs = record(Kind.ITEM, "n1", "type" to "NOTE", "name" to "Shop", "updated" to 9)
 
-        val item = SyncPlanner.plan(listOf(mine), listOf(theirs), baseOf(old)).items.single()
-        assertEquals(Change.BOTH_CHANGED, item.change)
-        assertEquals(Choice.THEIRS, item.default)
-        assertTrue(item.canKeepBoth)
+        val plan = SyncPlanner.plan(listOf(mine), listOf(theirs), baseOf(old), baseOf(old))
+        assertEquals(2, plan.items.size)
+        val incoming = plan.incoming.single()
+        val outgoing = plan.outgoing.single()
+        assertTrue(incoming.paired && outgoing.paired)
+        assertTrue(incoming.default && !outgoing.default)
+        assertEquals(outgoing.key, incoming.pairKey)
+
+        // ticking both still sends only one way
+        val result = plan.resolve(mapOf(incoming.key to true, outgoing.key to true))
+        assertEquals(listOf("Shop"), result.localUpserts.map { it.text("name") })
+        assertTrue(result.remoteUpserts.isEmpty())
     }
 
     @Test
-    fun keepingBothMakesACopyOnEachSide() {
+    fun anUntickedChangeIsSkippedForGood() {
         val old = record(Kind.ITEM, "n1", "type" to "NOTE", "name" to "Plan")
-        val mine = record(Kind.ITEM, "n1", "type" to "NOTE", "name" to "Plan A")
         val theirs = record(Kind.ITEM, "n1", "type" to "NOTE", "name" to "Plan B")
 
-        val plan = SyncPlanner.plan(listOf(mine), listOf(theirs), baseOf(old))
-        val result = plan.resolve(mapOf("item/n1" to Choice.BOTH), "from PC")
+        // they changed it last time, it was unticked, and both kept their own as their sync point
+        val plan = SyncPlanner.plan(listOf(old), listOf(theirs), baseOf(old), baseOf(theirs))
+        assertTrue(plan.items.isEmpty())
+    }
 
-        val copy = result.localUpserts.single()
-        assertEquals("Plan B (from PC)", copy.text("name"))
-        assertEquals(setOf("n1", copy.uid), result.remoteUpserts.map { it.uid }.toSet())
+    @Test
+    fun somethingNewThatWasUntickedIsOfferedAgain() {
+        val note = record(Kind.ITEM, "n1", "type" to "NOTE", "name" to "Ideas")
+        val plan = SyncPlanner.plan(emptyList(), listOf(note), emptyMap(), baseOf(note))
+        val item = plan.items.single()
+        assertEquals(Direction.IN, item.direction)
+        assertEquals(Change.NEW, item.change)
+    }
+
+    @Test
+    fun aDeleteOfSomethingChangedOnTheOtherSideIsUnticked() {
+        val old = record(Kind.ITEM, "n1", "type" to "NOTE", "name" to "Plan")
+        val edited = record(Kind.ITEM, "n1", "type" to "NOTE", "name" to "Plan, edited")
+        val plan = SyncPlanner.plan(listOf(edited), emptyList(), baseOf(old), baseOf(old))
+        val item = plan.items.single()
+        assertEquals(Change.DELETED, item.change)
+        assertEquals(Direction.IN, item.direction)
+        assertTrue(!item.default)
     }
 
     @Test
@@ -93,7 +114,7 @@ class SyncPlanTest {
         val theirs = tracker("their-uid", "Water")
         val theirLog = log("l1", "their-uid", 1_000, 0)
 
-        val plan = SyncPlanner.plan(listOf(mine), listOf(theirs, theirLog), emptyMap())
+        val plan = SyncPlanner.plan(listOf(mine), listOf(theirs, theirLog), emptyMap(), emptyMap())
 
         assertEquals("mine-uid", plan.relinks.single().to)
         // the tracker matched, only the log is new, and it now points at this device's tracker
@@ -106,11 +127,10 @@ class SyncPlanTest {
     fun aLogIsSkippedWhenItsTrackerIsLeftBehind() {
         val newTracker = tracker("t9", "Guitar")
         val newLog = log("l9", "t9", 1_000, 60)
-        val plan = SyncPlanner.plan(emptyList(), listOf(newTracker, newLog), emptyMap())
+        val plan = SyncPlanner.plan(emptyList(), listOf(newTracker, newLog), emptyMap(), emptyMap())
 
-        val result = plan.resolve(mapOf("item/t9" to Choice.SKIP), "copy")
+        val result = plan.resolve(mapOf("IN:item/t9" to false))
         assertTrue(result.localUpserts.isEmpty())
-        assertTrue(result.baseline.isEmpty())
     }
 
     @Test

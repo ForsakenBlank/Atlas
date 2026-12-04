@@ -3,122 +3,102 @@ package com.forsakenblank.atlas.sync
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
-// what happened to one row on each side since the two devices last synced
-enum class Change(val conflict: Boolean = false) {
-    NEW_THERE,
-    NEW_HERE,
-    CHANGED_THERE,
-    CHANGED_HERE,
-    GONE_THERE,
-    GONE_HERE,
-    // the rest need a decision, both sides did something different to the same row
-    BOTH_CHANGED(conflict = true),
-    BOTH_NEW(conflict = true),
-    CHANGED_HERE_GONE_THERE(conflict = true),
-    GONE_HERE_CHANGED_THERE(conflict = true),
-}
+// Sync works the way Prism's does. Each device keeps its own sync point for every other device: what all its
+// rows looked like right after the two last synced. What changed on a device since then is offered to the other
+// one, in both directions, as a list to tick or untick:
+//   - something new on one side goes to the other (unticked, it is offered again next time)
+//   - something changed on one side replaces the other side's copy (unticked, it is skipped for good)
+//   - something deleted on one side is deleted on the other, unless the other side changed it since
+//   - changed on both sides: it shows up in both directions, the newer one ticked, ticking one unticks the other
+// Tracker logs and money entries are rows of their own, so time and money from both sides simply add up.
 
-// which version wins, BOTH keeps the other side's as a copy next to this one
-enum class Choice { THEIRS, MINE, BOTH, SKIP }
+// which way a change travels
+enum class Direction { IN, OUT }
+
+// what happened on the side the change comes from
+enum class Change { NEW, CHANGED, DELETED }
 
 class PlanItem(
     val kind: String,
     val uid: String,
     val mine: SyncRecord?,
     val theirs: SyncRecord?,
+    val direction: Direction,
     val change: Change,
-    val default: Choice,
+    // ticked unless something on the receiving side would be lost
+    val default: Boolean,
+    // changed on both sides, this item has a partner going the other way and only one of the two can be ticked
+    val paired: Boolean = false,
 ) {
-    val key: String get() = "$kind/$uid"
+    val recordKey: String get() = "$kind/$uid"
+    val key: String get() = "${direction.name}:$kind/$uid"
+    val pairKey: String? get() = if (paired) "${(if (direction == Direction.IN) Direction.OUT else Direction.IN).name}:$kind/$uid" else null
 
-    // notes and sheets can keep both versions, merging two edits of the same text by hand is up to you
-    val canKeepBoth: Boolean get() = kind == Kind.ITEM && mine != null && theirs != null && mine.obj("tracker") == null && mine.text("type") != "FOLDER"
+    // the version that would be written on the other side
+    val sent: SyncRecord? get() = if (direction == Direction.IN) theirs else mine
 }
 
 class SyncPlan(
     val items: List<PlanItem>,
     // rows both devices made on their own that turned out to be the same thing
     val relinks: List<Relink>,
-    private val base: Map<String, String>,
-    private val unchanged: Map<String, String>,
+    // what each side has after the relinks, used to keep a log from going where its tracker will not be
+    private val mineKeys: Set<String>,
+    private val theirKeys: Set<String>,
 ) {
-    // works out what each side writes, and what both sides remember as the last synced state
-    fun resolve(choices: Map<String, Choice>, copyLabel: String): Resolution {
-        val pick = items.associate { it.key to (choices[it.key] ?: it.default) }.toMutableMap()
+    val incoming: List<PlanItem> get() = items.filter { it.direction == Direction.IN }
+    val outgoing: List<PlanItem> get() = items.filter { it.direction == Direction.OUT }
 
-        // a log whose tracker will not be there is skipped, it would have nowhere to go
+    fun defaults(): Map<String, Boolean> = items.associate { it.key to it.default }
+
+    // ticked: item key to whether it is ticked, anything missing takes its default
+    fun resolve(ticked: Map<String, Boolean>): Resolution {
+        val on = items.associate { it.key to (ticked[it.key] ?: it.default) }.toMutableMap()
+        // a pair can only go one way, if both are ticked the incoming one wins
+        for (item in items) {
+            val other = item.pairKey ?: continue
+            if (item.direction == Direction.OUT && on[item.key] == true && on[other] == true) on[item.key] = false
+        }
+
+        // a row whose parent will not be on that side is left out, it would have nowhere to go
         while (true) {
-            val hereAfter = existsAfter(pick, here = true)
-            val thereAfter = existsAfter(pick, here = false)
+            val here = after(on, Direction.IN, mineKeys)
+            val there = after(on, Direction.OUT, theirKeys)
             val orphans = items.filter { item ->
-                val record = when (pick.getValue(item.key)) {
-                    Choice.THEIRS -> item.theirs?.takeIf { it.hash != item.mine?.hash }?.let { it to hereAfter }
-                    Choice.MINE -> item.mine?.takeIf { it.hash != item.theirs?.hash }?.let { it to thereAfter }
-                    else -> null
-                } ?: return@filter false
-                val (row, after) = record
+                if (on[item.key] != true) return@filter false
+                val row = item.sent ?: return@filter false
                 val field = Kind.required[row.kind] ?: return@filter false
                 val target = Kind.links.getValue(row.kind).getValue(field)
                 val parent = row.text(field) ?: return@filter true
-                "$target/$parent" !in after
+                "$target/$parent" !in (if (item.direction == Direction.IN) here else there)
             }
             if (orphans.isEmpty()) break
-            orphans.forEach { pick[it.key] = Choice.SKIP }
+            orphans.forEach { on[it.key] = false }
         }
 
         val localUpserts = mutableListOf<SyncRecord>()
         val localDeletes = mutableListOf<RecordRef>()
         val remoteUpserts = mutableListOf<SyncRecord>()
         val remoteDeletes = mutableListOf<RecordRef>()
-        val baseline = HashMap(unchanged)
-
         for (item in items) {
+            if (on[item.key] != true) continue
             val ref = RecordRef(item.kind, item.uid)
-            when (pick.getValue(item.key)) {
-                Choice.THEIRS -> {
-                    if (item.theirs != null) localUpserts += item.theirs else localDeletes += ref
-                    item.theirs?.let { baseline[item.key] = it.hash }
-                }
-                Choice.MINE -> {
-                    if (item.mine != null) remoteUpserts += item.mine else remoteDeletes += ref
-                    item.mine?.let { baseline[item.key] = it.hash }
-                }
-                Choice.BOTH -> {
-                    val mine = item.mine
-                    val theirs = item.theirs
-                    if (mine != null && theirs != null) {
-                        val copy = copyOf(theirs, copyLabel)
-                        localUpserts += copy
-                        remoteUpserts += mine
-                        remoteUpserts += copy
-                        baseline[item.key] = mine.hash
-                        baseline[copy.key] = copy.hash
-                    }
-                }
-                // left as it was last time, so it shows up again next sync
-                Choice.SKIP -> base[item.key]?.let { baseline[item.key] = it }
+            when (item.direction) {
+                Direction.IN -> if (item.change == Change.DELETED) localDeletes += ref else localUpserts += item.theirs!!
+                Direction.OUT -> if (item.change == Change.DELETED) remoteDeletes += ref else remoteUpserts += item.mine!!
             }
         }
-        return Resolution(localUpserts, localDeletes, remoteUpserts, remoteDeletes, relinks, baseline)
+        return Resolution(localUpserts, localDeletes, remoteUpserts, remoteDeletes, relinks)
     }
 
-    private fun existsAfter(pick: Map<String, Choice>, here: Boolean): Set<String> {
-        val out = HashSet(unchanged.keys)
+    // the keys one side will hold once the ticked changes coming to it are in place
+    private fun after(on: Map<String, Boolean>, coming: Direction, start: Set<String>): Set<String> {
+        val out = HashSet(start)
         for (item in items) {
-            val record = when (pick.getValue(item.key)) {
-                Choice.THEIRS -> item.theirs
-                Choice.MINE -> item.mine
-                Choice.BOTH -> item.mine
-                Choice.SKIP -> if (here) item.mine else item.theirs
-            }
-            if (record != null) out += item.key
+            if (item.direction != coming || on[item.key] != true) continue
+            if (item.change == Change.DELETED) out -= item.recordKey else out += item.recordKey
         }
         return out
-    }
-
-    private fun copyOf(record: SyncRecord, label: String): SyncRecord {
-        val name = record.text("name") ?: ""
-        return record.copy(uid = newUid(), fields = JsonObject(record.fields + ("name" to JsonPrimitive("$name ($label)".trim()))))
     }
 }
 
@@ -128,74 +108,67 @@ class Resolution(
     val remoteUpserts: List<SyncRecord>,
     val remoteDeletes: List<RecordRef>,
     val relinks: List<Relink>,
-    val baseline: Map<String, String>,
 )
 
 object SyncPlanner {
 
-    // base is what both sides looked like after the last sync, empty the first time
-    fun plan(mine: List<SyncRecord>, theirsIn: List<SyncRecord>, base: Map<String, String>): SyncPlan {
-        val relinks = matchUp(mine, theirsIn, base)
+    // minePoint and theirPoint: each side's rows (key to fingerprint) right after the last sync, empty the first time
+    fun plan(
+        mine: List<SyncRecord>,
+        theirsIn: List<SyncRecord>,
+        minePoint: Map<String, String>,
+        theirPoint: Map<String, String>,
+    ): SyncPlan {
+        val relinks = matchUp(mine, theirsIn, minePoint.keys + theirPoint.keys)
         val theirs = renamed(theirsIn, relinks)
+        // the other side's point speaks of its rows by their old uids
+        val theirPointNow = renamedPoint(theirPoint, relinks)
 
         val mineByKey = mine.associateBy { it.key }
         val theirsByKey = theirs.associateBy { it.key }
         val items = mutableListOf<PlanItem>()
-        val unchanged = HashMap<String, String>()
 
-        for (key in mineByKey.keys + theirsByKey.keys) {
+        for (key in LinkedHashSet(mineByKey.keys + theirsByKey.keys)) {
             val m = mineByKey[key]
             val t = theirsByKey[key]
-            val b = base[key]
-            if (m != null && t != null && m.hash == t.hash) {
-                unchanged[key] = m.hash
-                continue
-            }
+            if (m != null && t != null && m.hash == t.hash) continue
             val any = m ?: t ?: continue
-            val change = when {
-                m != null && t == null -> when {
-                    b == null -> Change.NEW_HERE
-                    m.hash == b -> Change.GONE_THERE
-                    else -> Change.CHANGED_HERE_GONE_THERE
-                }
-                m == null && t != null -> when {
-                    b == null -> Change.NEW_THERE
-                    t.hash == b -> Change.GONE_HERE
-                    else -> Change.GONE_HERE_CHANGED_THERE
-                }
-                else -> when (b) {
-                    null -> Change.BOTH_NEW
-                    m!!.hash -> Change.CHANGED_THERE
-                    t!!.hash -> Change.CHANGED_HERE
-                    else -> Change.BOTH_CHANGED
-                }
-            }
-            items += PlanItem(any.kind, any.uid, m, t, change, defaultFor(change, m, t))
-        }
-        items.sortWith(compareBy({ Kind.order.indexOf(it.kind) }, { it.key }))
-        return SyncPlan(items, relinks, base, unchanged)
-    }
+            val mineChanged = m?.hash != minePoint[key]
+            val theirChanged = t?.hash != theirPointNow[key]
 
-    private fun defaultFor(change: Change, mine: SyncRecord?, theirs: SyncRecord?): Choice = when (change) {
-        Change.NEW_THERE, Change.CHANGED_THERE, Change.GONE_THERE -> Choice.THEIRS
-        Change.NEW_HERE, Change.CHANGED_HERE, Change.GONE_HERE -> Choice.MINE
-        // an edit beats a delete, nothing you typed is thrown away without asking
-        Change.CHANGED_HERE_GONE_THERE -> Choice.MINE
-        Change.GONE_HERE_CHANGED_THERE -> Choice.THEIRS
-        // the newer edit wins, a tie keeps this device's
-        Change.BOTH_CHANGED, Change.BOTH_NEW -> {
-            val mineAt = mine?.long("updated") ?: 0
-            val theirsAt = theirs?.long("updated") ?: 0
-            if (theirsAt > mineAt) Choice.THEIRS else Choice.MINE
+            fun add(direction: Direction, change: Change, ticked: Boolean, paired: Boolean = false) {
+                items += PlanItem(any.kind, any.uid, m, t, direction, change, ticked, paired)
+            }
+
+            when {
+                m != null && t != null -> when {
+                    mineChanged && !theirChanged -> add(Direction.OUT, Change.CHANGED, true)
+                    theirChanged && !mineChanged -> add(Direction.IN, Change.CHANGED, true)
+                    mineChanged && theirChanged -> {
+                        // the newer edit is ticked, a tie goes to the other device like in Prism
+                        val mineNewer = (m.long("updated") ?: 0) > (t.long("updated") ?: 0)
+                        add(Direction.IN, Change.CHANGED, !mineNewer, paired = true)
+                        add(Direction.OUT, Change.CHANGED, mineNewer, paired = true)
+                    }
+                    // different, but neither changed since the last sync: a change that was unticked, skipped for good
+                    else -> Unit
+                }
+                // only here: deleted over there since the last sync, or new here
+                m != null -> if (key in theirPointNow) add(Direction.IN, Change.DELETED, !mineChanged) else add(Direction.OUT, Change.NEW, true)
+                // only there: deleted here since the last sync, or new there
+                else -> if (key in minePoint) add(Direction.OUT, Change.DELETED, !theirChanged) else add(Direction.IN, Change.NEW, true)
+            }
         }
+        items.sortWith(compareBy({ Kind.order.indexOf(it.kind) }, { it.recordKey }))
+        return SyncPlan(items, relinks, mineByKey.keys, theirsByKey.keys)
     }
 
     // rows made on both devices before they ever synced, like the same starter pack, become one row
-    private fun matchUp(mine: List<SyncRecord>, theirs: List<SyncRecord>, base: Map<String, String>): List<Relink> {
+    private fun matchUp(mine: List<SyncRecord>, theirs: List<SyncRecord>, known: Set<String>): List<Relink> {
         val theirKeys = theirs.mapTo(HashSet()) { it.key }
         val myKeys = mine.mapTo(HashSet()) { it.key }
-        val onlyMine = mine.filter { it.key !in theirKeys && it.key !in base }
-        val onlyTheirs = theirs.filter { it.key !in myKeys && it.key !in base }
+        val onlyMine = mine.filter { it.key !in theirKeys && it.key !in known }
+        val onlyTheirs = theirs.filter { it.key !in myKeys && it.key !in known }
         if (onlyMine.isEmpty() || onlyTheirs.isEmpty()) return emptyList()
 
         val myNames = Naturals(mine)
@@ -210,6 +183,12 @@ object SyncPlanner {
             }
         }
         return relinks
+    }
+
+    private fun renamedPoint(point: Map<String, String>, relinks: List<Relink>): Map<String, String> {
+        if (relinks.isEmpty()) return point
+        val to = relinks.associate { "${it.kind}/${it.from}" to "${it.kind}/${it.to}" }
+        return point.mapKeys { (key, _) -> to[key] ?: key }
     }
 
     // the other side's rows with relinked uids swapped in, including every field pointing at them

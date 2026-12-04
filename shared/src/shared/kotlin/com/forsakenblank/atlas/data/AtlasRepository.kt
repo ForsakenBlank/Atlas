@@ -202,6 +202,23 @@ class AtlasRepository(private val db: AtlasDatabase) {
 
     fun trackers(): Flow<List<TrackerWithItem>> = trackers.trackers()
 
+    fun archivedTrackers(): Flow<List<TrackerWithItem>> = trackers.archivedTrackers()
+
+    fun everyTracker(): Flow<List<TrackerWithItem>> = trackers.everyTracker()
+
+    // an archived tracker leaves Home, Track, Habits and Insights but keeps every log, until it is deleted by hand
+    suspend fun setArchived(ids: Collection<Long>, archived: Boolean) {
+        db.inTransaction {
+            val now = System.currentTimeMillis()
+            ids.forEach { id ->
+                val item = items.get(id) ?: return@forEach
+                if (item.archived != archived) items.update(item.copy(archived = archived, updated = now))
+                // a timer left running would keep counting while nobody can see it
+                if (archived) trackers.get(id)?.takeIf { it.runningSince != null }?.let { trackers.update(it.copy(runningSince = null)) }
+            }
+        }
+    }
+
     fun observeTracker(id: Long): Flow<TrackerWithItem?> = trackers.observeTracker(id)
 
     fun logs(trackerId: Long): Flow<List<LogEntry>> = trackers.logs(trackerId)

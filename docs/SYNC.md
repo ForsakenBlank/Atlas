@@ -4,7 +4,7 @@ This is the wire format Atlas speaks over Wi-Fi, written down so other apps (Lum
 
 ## Connecting
 
-One device hosts on TCP port **47830** and shows its address and a 6 digit code. The other connects. Each request is its own connection: connect, send one frame, read one frame, close.
+The PC hosts on TCP port **47830** and shows its address and a 6 digit code. The phone connects (a PC can also connect to another PC). Phones do not host. Each request is its own connection: connect, send one frame, read one frame, close.
 
 A frame is:
 
@@ -24,7 +24,7 @@ Every request carries `action`, `deviceId`, `peerId` (the same id), `name` and `
 | action | sent by | reply |
 |---|---|---|
 | `hello` | the device connecting | `deviceId`, `name`, `kind`, `app`, `protocol`, and optionally `accepts` |
-| `records` | the device connecting | `records`: everything the host has, `baseDigest`: see below |
+| `records` | the device connecting | `records`: everything the host has, `point`: the host's sync point with this device, `baseDigest`: see below |
 | `apply` | the device connecting | `{"ok": true}` once the host has written everything |
 
 `apply` carries `syncId` (asking twice with the same one changes nothing), `upserts`, `deletes`, `relinks` and `baseline`.
@@ -39,14 +39,16 @@ A record's **fingerprint** is the first 22 characters of the unpadded url-safe b
 
 ## Merging
 
-After a sync both devices remember the same **baseline**: every record's key (`kind/uid`) and fingerprint. `baseDigest` is the SHA-256 of the canonical baseline, so the connecting device can check both remember the same thing (if not it compares from scratch).
+Sync works the way Prism's does. Each device keeps its own **sync point** for every other device: every record's key (`kind/uid`) and fingerprint as they were on that device right after the two last synced. The host sends its point with `records`; a host that sends none (Luminescent, older Atlas) is taken to remember what was sent to it last time as `baseline`, when its `baseDigest` matches.
 
-The connecting device does all the deciding, with its own records, the host's records and the baseline:
+The connecting device compares both sides with both points and lists every change, in two directions, to tick or untick:
 
-- only one side changed something: that side wins
-- something new on one side: it goes to the other
-- deleted on one side and untouched on the other: it is deleted on both
-- changed on both, or changed on one and deleted on the other: the person picks
+- new on one side: it goes to the other, unticked it is offered again next time
+- changed on one side only: it replaces the other side's copy, unticked it is skipped for good
+- deleted on one side: it is deleted on the other, ticked unless the other side changed it since
+- changed on both: it is listed both ways, the newer edit ticked, and ticking one unticks the other
 - made on both before they ever synced (the same tracker name, the inbox): the host's uid is **relinked** to this one and they become one row
+
+After `apply` each device saves what it now holds as its new sync point, so anything left unticked stays as it is on each side.
 
 Tracker logs and money entries are rows of their own, so time and money from both sides simply add up.

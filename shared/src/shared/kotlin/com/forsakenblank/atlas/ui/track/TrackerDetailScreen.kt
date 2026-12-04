@@ -15,6 +15,27 @@ import com.forsakenblank.atlas.util.chartBuckets
 import com.forsakenblank.atlas.util.chartGroups
 import com.forsakenblank.atlas.util.defaultChartGroup
 import com.forsakenblank.atlas.util.periodAverages
+import com.forsakenblank.atlas.util.rollingAverage
+import androidx.compose.runtime.LaunchedEffect
+import com.forsakenblank.atlas.data.Tracker
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.Unarchive
+import androidx.compose.material.icons.outlined.StackedLineChart
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Slider
+import androidx.compose.ui.draw.clip
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import com.forsakenblank.atlas.util.statPeriod
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
@@ -101,10 +122,28 @@ import java.time.temporal.ChronoUnit
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class TrackerDetailViewModel(private val id: Long, private val repo: AtlasRepository) : ViewModel() {
 
     val tracker = repo.observeTracker(id).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
     val logs = repo.logs(id).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    // other trackers drawn on the same chart
+    val others = repo.everyTracker().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    val compareIds = MutableStateFlow<List<Long>>(emptyList())
+    val compared = combine(compareIds, others) { ids, all -> ids.mapNotNull { id -> all.firstOrNull { it.item.id == id } } }
+        .flatMapLatest { picked ->
+            if (picked.isEmpty()) {
+                flowOf(emptyList())
+            } else {
+                combine(picked.map { t -> repo.logs(t.item.id) }) { logs -> picked.zip(logs.toList()) }
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    fun setArchived(archived: Boolean) {
+        viewModelScope.launch { repo.setArchived(listOf(id), archived) }
+    }
 
     fun deleteLog(entry: LogEntry) {
         viewModelScope.launch { repo.deleteLog(entry.id) }
@@ -163,6 +202,15 @@ fun TrackerDetailScreen(id: Long, navigator: AtlasNavigator) {
     // timers show minutes first, a tap on the total goes on to hours, then days, then round again
     var timeUnit by rememberSaveable { mutableStateOf(TimeUnitView.MINUTES) }
     var confirmDelete by remember { mutableStateOf<LogEntry?>(null) }
+    // a line can show the average of each point and the ones before it instead of the raw numbers
+    var smoothing by rememberSaveable { mutableStateOf(false) }
+    var window by rememberSaveable { mutableStateOf(7) }
+    var sharedScale by rememberSaveable { mutableStateOf(false) }
+    var choosingCompare by remember { mutableStateOf(false) }
+    // the history below the chart loads a page at a time as it scrolls into view
+    var shownLogs by rememberSaveable { mutableStateOf(LOG_PAGE) }
+    val compared by vm.compared.collectAsStateWithLifecycle()
+    val compareIds by vm.compareIds.collectAsStateWithLifecycle()
 
     Scaffold(
         topBar = {
@@ -184,6 +232,15 @@ fun TrackerDetailScreen(id: Long, navigator: AtlasNavigator) {
                                 editing = true
                             },
                         )
+                        val archived = tracker?.item?.archived == true
+                        DropdownMenuItem(
+                            text = { Text(if (archived) "Unarchive" else "Archive") },
+                            leadingIcon = { Icon(if (archived) Icons.Outlined.Unarchive else Icons.Outlined.Archive, contentDescription = null) },
+                            onClick = {
+                                menuOpen = false
+                                vm.setArchived(!archived)
+                            },
+                        )
                         DropdownMenuItem(
                             text = { Text("Move to trash") },
                             leadingIcon = { Icon(Icons.Outlined.Delete, contentDescription = null) },
@@ -201,7 +258,9 @@ fun TrackerDetailScreen(id: Long, navigator: AtlasNavigator) {
         val accent = t.item.color.toItemColor(MaterialTheme.colorScheme.secondary)
         val byDay = remember(logs) { logs.groupBy { it.timestamp.toLocalDate() } }
         val streak = remember(byDay) { streaks(byDay.keys) }
-        val today = LocalDate.now()
+        val archived = t.item.archived
+        // an archived tracker only covers the days it was tracked, so its charts end on the last one
+        val today = if (archived) byDay.keys.maxOrNull() ?: LocalDate.now() else LocalDate.now()
         val kind = t.tracker.kind
         val unitLabel = if (kind == TrackerKind.TIMER) "min" else t.tracker.unit.orEmpty()
         // totals make sense for counts and sums, averages for ratings and things like weight
@@ -213,7 +272,7 @@ fun TrackerDetailScreen(id: Long, navigator: AtlasNavigator) {
         val inRange = byDay.filterKeys { it >= start && it <= end }
         val rangeValues = inRange.mapNotNull { (_, dayLogs) -> dayValue(t.tracker, dayLogs) }
         val periodName = when (range) {
-            StatRange.WEEK -> if (offset == 0) "Last 7 days" else "${start.format(DateTimeFormatter.ofPattern("d MMM"))} to ${end.format(DateTimeFormatter.ofPattern("d MMM yyyy"))}"
+            StatRange.WEEK -> if (offset == 0 && !archived) "Last 7 days" else "${start.format(DateTimeFormatter.ofPattern("d MMM"))} to ${end.format(DateTimeFormatter.ofPattern("d MMM yyyy"))}"
             StatRange.MONTH -> start.format(DateTimeFormatter.ofPattern("MMMM yyyy"))
             StatRange.YEAR -> "${start.year}"
             StatRange.ALL -> "All time"
@@ -229,9 +288,29 @@ fun TrackerDetailScreen(id: Long, navigator: AtlasNavigator) {
         val groups = chartGroups(period)
         val group = chosenGroup?.takeIf { it in groups } ?: defaultChartGroup(period)
         val buckets = chartBuckets(period, group)
-        val values = buckets.map { bucket ->
-            val perDay = byDay.filterKeys { it >= bucket.start && it <= bucket.endInclusive }.values.mapNotNull { dayValue(t.tracker, it) }
-            if (averages) perDay.average().takeIf { perDay.isNotEmpty() } ?: 0.0 else perDay.sum()
+        val values = buckets.map { bucket -> bucketValue(t.tracker, byDay, firstDay, bucket, averages) ?: 0.0 }
+        val comparedByDay = remember(compared) { compared.map { (other, otherLogs) -> other to otherLogs.groupBy { it.timestamp.toLocalDate() } } }
+        val comparing = compared.isNotEmpty()
+        val asLine = lineChart || comparing
+        val smooth = asLine && smoothing && window > 1
+        // every line on the chart: this tracker first, then the ones picked to compare with it
+        val series = buildList {
+            fun line(name: String, tr: Tracker, days: Map<LocalDate, List<LogEntry>>, color: Color, unit: String) {
+                val avg = tr.kind == TrackerKind.RATING || (tr.kind == TrackerKind.NUMBER && tr.aggregate != null && tr.aggregate != Aggregate.SUM)
+                val first = days.keys.minOrNull() ?: today
+                val points = if (smooth) {
+                    rollingAverage(buckets, group, window) { b -> bucketValue(tr, days, first, b, avg) }
+                } else {
+                    buckets.map { b -> bucketValue(tr, days, first, b, avg) ?: 0.0 }
+                }
+                add(ChartSeries(name, points, color, unit))
+            }
+            line(t.item.name, t.tracker, byDay, accent, unitLabel)
+            comparedByDay.forEachIndexed { i, (other, otherDays) ->
+                val color = other.item.color.toItemColor(COMPARE_COLOURS[i % COMPARE_COLOURS.size])
+                val unit = if (other.tracker.kind == TrackerKind.TIMER) "min" else other.tracker.unit.orEmpty()
+                line(other.item.name, other.tracker, otherDays, color, unit)
+            }
         }
         val bucketName = { i: Int ->
             buckets[i].start.format(
@@ -268,7 +347,22 @@ fun TrackerDetailScreen(id: Long, navigator: AtlasNavigator) {
                     }
                 }
             }
-            item {
+            if (archived) {
+                item {
+                    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
+                        Row(Modifier.padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Outlined.Archive, contentDescription = null)
+                            Text(
+                                "Archived. It isn't tracked any more and its charts cover the days it was. Delete it by hand to remove it.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.weight(1f).padding(horizontal = 12.dp),
+                            )
+                            TextButton(onClick = { vm.setArchived(false) }) { Text("Unarchive") }
+                        }
+                    }
+                }
+            }
+            if (!archived) item {
                 when (kind) {
                     TrackerKind.NUMBER, TrackerKind.RATING -> Button(onClick = { logging = true }, modifier = Modifier.fillMaxWidth()) {
                         Text(if (kind == TrackerKind.RATING) "Rate today" else "Log an amount")
@@ -279,7 +373,7 @@ fun TrackerDetailScreen(id: Long, navigator: AtlasNavigator) {
                     else -> Text(todaySummary.todayLabel(), style = MaterialTheme.typography.titleMedium)
                 }
             }
-            item {
+            if (!archived) item {
                 OutlinedButton(onClick = { loggingPast = true }, modifier = Modifier.fillMaxWidth()) {
                     Text("Log something in the past")
                 }
@@ -357,8 +451,8 @@ fun TrackerDetailScreen(id: Long, navigator: AtlasNavigator) {
                 Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            FilterChip(selected = !lineChart, onClick = { lineChart = false }, label = { Text("Bars") })
-                            FilterChip(selected = lineChart, onClick = { lineChart = true }, label = { Text("Line") })
+                            FilterChip(selected = !asLine, enabled = !comparing, onClick = { lineChart = false }, label = { Text("Bars") })
+                            FilterChip(selected = asLine, onClick = { lineChart = true }, label = { Text("Line") })
                             if (groups.size > 1) {
                                 groups.forEach { g ->
                                     FilterChip(
@@ -372,23 +466,87 @@ fun TrackerDetailScreen(id: Long, navigator: AtlasNavigator) {
                                 }
                             }
                         }
+                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(
+                                selected = smooth,
+                                onClick = {
+                                    if (!asLine) lineChart = true
+                                    smoothing = !smooth
+                                },
+                                label = { Text("Average") },
+                            )
+                            FilterChip(
+                                selected = comparing,
+                                onClick = { choosingCompare = true },
+                                leadingIcon = { Icon(Icons.Outlined.StackedLineChart, contentDescription = null) },
+                                label = { Text(if (comparing) "Comparing ${compared.size}" else "Compare") },
+                            )
+                            if (comparing) {
+                                FilterChip(selected = sharedScale, onClick = { sharedScale = !sharedScale }, label = { Text("Same scale") })
+                            }
+                        }
+                        if (smooth) {
+                            val unitName = when (group) {
+                                ChartGroup.DAY -> "days"
+                                ChartGroup.MONTH -> "months"
+                                ChartGroup.YEAR -> "years"
+                            }
+                            Text(
+                                "Each point is the average of the last $window $unitName",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Slider(
+                                value = window.toFloat(),
+                                onValueChange = { window = it.toInt().coerceIn(2, MAX_WINDOW) },
+                                valueRange = 2f..MAX_WINDOW.toFloat(),
+                                steps = MAX_WINDOW - 3,
+                            )
+                        }
                         val shown = picked?.takeIf { it in values.indices }
                         Text(
-                            if (shown != null) "${bucketName(shown)}: ${show(values[shown])}" else "Tap the chart for one ${group.name.lowercase()}",
+                            when {
+                                shown == null -> "Tap the chart for one ${group.name.lowercase()}"
+                                series.size == 1 -> "${bucketName(shown)}: ${show(series[0].values[shown])}"
+                                else -> bucketName(shown)
+                            },
                             style = MaterialTheme.typography.bodyMedium,
                             color = if (shown != null) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         TrackerChart(
-                            values = values.map { it.toFloat() },
-                            color = accent,
-                            goal = if (kind == TrackerKind.RATING) 5f else t.tracker.dailyGoal?.toFloat().takeIf { group == ChartGroup.DAY },
-                            line = lineChart,
+                            series = series,
+                            goal = if (series.size > 1 || smooth) null else if (kind == TrackerKind.RATING) 5f else t.tracker.dailyGoal?.toFloat().takeIf { group == ChartGroup.DAY },
+                            line = asLine,
+                            sharedScale = sharedScale,
                             picked = shown,
                             onPick = { picked = it },
                         )
                         Row {
                             Text(bucketName(0), style = MaterialTheme.typography.labelSmall, modifier = Modifier.weight(1f))
                             Text(bucketName(buckets.lastIndex), style = MaterialTheme.typography.labelSmall)
+                        }
+                        if (series.size > 1) {
+                            series.forEach { line ->
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Box(Modifier.size(10.dp).clip(CircleShape).background(line.color))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(line.name, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                                    if (shown != null) {
+                                        Text(
+                                            "${formatNumber(line.values[shown])} ${line.unit}".trim(),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                    }
+                                }
+                            }
+                            if (!sharedScale) {
+                                Text(
+                                    "Each line has its own scale so their trends can be compared. Turn on Same scale to compare amounts.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
                     }
                 }
@@ -403,7 +561,7 @@ fun TrackerDetailScreen(id: Long, navigator: AtlasNavigator) {
                     )
                 }
             }
-            items(logs.take(200), key = { it.id }) { entry ->
+            items(logs.take(shownLogs), key = { it.id }) { entry ->
                 val detail = listOfNotNull(
                     entry.durationSeconds?.let { formatDuration(it) },
                     when (kind) {
@@ -427,6 +585,15 @@ fun TrackerDetailScreen(id: Long, navigator: AtlasNavigator) {
                     },
                 )
                 HorizontalDivider()
+            }
+            if (shownLogs < logs.size) {
+                item(key = "more-logs") {
+                    // runs once this row scrolls into view, then the next page appears above it
+                    LaunchedEffect(shownLogs) { shownLogs += LOG_PAGE }
+                    Box(Modifier.fillMaxWidth().padding(12.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+                    }
+                }
             }
         }
     }
@@ -465,6 +632,19 @@ fun TrackerDetailScreen(id: Long, navigator: AtlasNavigator) {
             },
         )
     }
+    if (choosingCompare && t != null) {
+        val others by vm.others.collectAsStateWithLifecycle()
+        CompareDialog(
+            choices = others.filter { it.item.id != t.item.id },
+            picked = compareIds,
+            onDismiss = { choosingCompare = false },
+            onPick = { ids ->
+                vm.compareIds.value = ids
+                picked = null
+                choosingCompare = false
+            },
+        )
+    }
     confirmDelete?.let { entry ->
         ConfirmDialog(
             title = "Delete this entry?",
@@ -499,44 +679,128 @@ private fun StatCard(label: String, value: String, modifier: Modifier = Modifier
     }
 }
 
+private const val LOG_PAGE = 40
+private const val MAX_WINDOW = 30
+
+// lines picked to compare with get these when they have no colour of their own
+private val COMPARE_COLOURS = listOf(
+    Color(0xFFE57373), Color(0xFF64B5F6), Color(0xFF81C784), Color(0xFFFFB74D), Color(0xFFBA68C8), Color(0xFF4DD0E1),
+)
+
+private class ChartSeries(val name: String, val values: List<Double>, val color: Color, val unit: String)
+
+// one bar or point: the total, or the average of the days logged for ratings and the like. nothing before the first log
+private fun bucketValue(
+    tracker: Tracker,
+    byDay: Map<LocalDate, List<LogEntry>>,
+    firstDay: LocalDate,
+    bucket: ClosedRange<LocalDate>,
+    averages: Boolean,
+): Double? {
+    if (bucket.endInclusive < firstDay) return null
+    val perDay = ArrayList<Double>()
+    var day = bucket.start
+    while (day <= bucket.endInclusive) {
+        byDay[day]?.let { dayValue(tracker, it) }?.let(perDay::add)
+        day = day.plusDays(1)
+    }
+    return if (averages) perDay.average().takeIf { perDay.isNotEmpty() } else perDay.sum()
+}
+
 @Composable
-private fun TrackerChart(values: List<Float>, color: Color, goal: Float?, line: Boolean, picked: Int?, onPick: (Int) -> Unit) {
-    val track = color.copy(alpha = 0.15f)
-    val faded = color.copy(alpha = 0.45f)
+private fun CompareDialog(choices: List<TrackerWithItem>, picked: List<Long>, onDismiss: () -> Unit, onPick: (List<Long>) -> Unit) {
+    var chosen by remember { mutableStateOf(picked) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Compare with") },
+        text = {
+            if (choices.isEmpty()) {
+                Text("There are no other trackers yet.")
+            } else {
+                LazyColumn {
+                    items(choices, key = { it.item.id }) { other ->
+                        val id = other.item.id
+                        Row(
+                            Modifier.fillMaxWidth().clickable { chosen = if (id in chosen) chosen - id else chosen + id },
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Checkbox(checked = id in chosen, onCheckedChange = { chosen = if (it) chosen + id else chosen - id })
+                            Column(Modifier.weight(1f)) {
+                                Text(other.item.name)
+                                Text(
+                                    other.tracker.kind.label + if (other.item.archived) " · archived" else "",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { Button(onClick = { onPick(chosen) }) { Text("Show") } },
+        dismissButton = {
+            TextButton(onClick = { if (picked.isEmpty()) onDismiss() else onPick(emptyList()) }) { Text(if (picked.isEmpty()) "Cancel" else "Stop comparing") }
+        },
+    )
+}
+
+@Composable
+private fun TrackerChart(series: List<ChartSeries>, goal: Float?, line: Boolean, sharedScale: Boolean, picked: Int?, onPick: (Int) -> Unit) {
+    val first = series.first()
+    val count = first.values.size
+    val track = first.color.copy(alpha = 0.15f)
+    val faded = first.color.copy(alpha = 0.45f)
     val goalColor = MaterialTheme.colorScheme.outline
+    val pickColor = MaterialTheme.colorScheme.outlineVariant
     val latest = rememberUpdatedState(onPick)
     Canvas(
         Modifier
             .fillMaxWidth()
-            .height(160.dp)
-            .pointerInput(values.size) {
+            .height(180.dp)
+            .pointerInput(count) {
                 detectTapGestures { at ->
-                    latest.value(((at.x / size.width) * values.size).toInt().coerceIn(0, values.lastIndex))
+                    latest.value(((at.x / size.width) * count).toInt().coerceIn(0, count - 1))
                 }
             },
     ) {
-        val max = maxOf(values.maxOrNull() ?: 0f, goal ?: 0f, 1f)
-        val slot = size.width / values.size
+        if (count == 0) return@Canvas
+        val shared = maxOf(series.maxOf { s -> s.values.maxOrNull() ?: 0.0 }.toFloat(), goal ?: 0f, 1f)
+        fun maxOf(s: ChartSeries) = if (sharedScale || series.size == 1) shared else maxOf((s.values.maxOrNull() ?: 0.0).toFloat(), 0.0001f)
+        val slot = size.width / count
+        // a little room at the top so a peak's dot isn't cut in half
+        val h = size.height * 0.94f
+        val top = size.height - h
         if (line) {
-            val points = values.mapIndexed { i, v -> Offset(i * slot + slot / 2, size.height - size.height * (v / max)) }
-            val path = Path()
-            points.forEachIndexed { i, p -> if (i == 0) path.moveTo(p.x, p.y) else path.lineTo(p.x, p.y) }
-            drawPath(path, color, style = Stroke(width = 5f))
-            points.forEachIndexed { i, p -> drawCircle(color, if (i == picked) 11f else 5f, p) }
+            if (picked != null) {
+                val x = picked * slot + slot / 2
+                drawLine(pickColor, Offset(x, 0f), Offset(x, size.height), strokeWidth = 2f)
+            }
+            series.forEach { s ->
+                val max = maxOf(s)
+                val points = s.values.mapIndexed { i, v -> Offset(i * slot + slot / 2, top + h - h * (v.toFloat() / max)) }
+                val path = Path()
+                points.forEachIndexed { i, p -> if (i == 0) path.moveTo(p.x, p.y) else path.lineTo(p.x, p.y) }
+                drawPath(path, s.color, style = Stroke(width = 5f))
+                // dots only while there is room for them
+                if (count <= 60) points.forEachIndexed { i, p -> drawCircle(s.color, if (i == picked) 11f else 5f, p) }
+                else picked?.let { drawCircle(s.color, 9f, points[it]) }
+            }
         } else {
+            val max = shared
             val barWidth = slot * 0.62f
-            values.forEachIndexed { i, v ->
+            first.values.forEachIndexed { i, v ->
                 val x = i * slot + (slot - barWidth) / 2
                 drawRoundRect(track, Offset(x, 0f), Size(barWidth, size.height), CornerRadius(6f, 6f))
-                val h = size.height * (v / max)
-                if (h > 0f) {
-                    val fill = if (picked == null || picked == i) color else faded
-                    drawRoundRect(fill, Offset(x, size.height - h), Size(barWidth, h), CornerRadius(6f, 6f))
+                val bar = size.height * (v.toFloat() / max)
+                if (bar > 0f) {
+                    val fill = if (picked == null || picked == i) first.color else faded
+                    drawRoundRect(fill, Offset(x, size.height - bar), Size(barWidth, bar), CornerRadius(6f, 6f))
                 }
             }
         }
         if (goal != null && goal > 0f) {
-            val y = size.height - size.height * (goal / max)
+            val y = if (line) top + h - h * (goal / shared) else size.height - size.height * (goal / shared)
             drawLine(goalColor, Offset(0f, y), Offset(size.width, y), strokeWidth = 2f)
         }
     }

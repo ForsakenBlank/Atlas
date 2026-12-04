@@ -60,10 +60,9 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.forsakenblank.atlas.data.SyncPeer
+import com.forsakenblank.atlas.platform.DeviceKind
 import com.forsakenblank.atlas.platform.KeepScreenOn
 import com.forsakenblank.atlas.sync.Change
-import com.forsakenblank.atlas.sync.Choice
 import com.forsakenblank.atlas.sync.ClientStep
 import com.forsakenblank.atlas.sync.HostInfo
 import com.forsakenblank.atlas.sync.PlanItem
@@ -75,9 +74,6 @@ import com.forsakenblank.atlas.ui.common.SectionTitle
 import com.forsakenblank.atlas.ui.common.atlasApp
 import com.forsakenblank.atlas.ui.theme.LocalSettings
 import kotlinx.coroutines.launch
-import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 
 @Composable
 fun SyncScreen(navigator: AtlasNavigator) {
@@ -86,11 +82,16 @@ fun SyncScreen(navigator: AtlasNavigator) {
     val host by sync.host.collectAsStateWithLifecycle()
     val hostStatus by sync.hostStatus.collectAsStateWithLifecycle()
     val step by sync.client.collectAsStateWithLifecycle()
-    val peers by sync.peers.collectAsStateWithLifecycle(emptyList())
     val scope = rememberCoroutineScope()
 
     // a phone that dims mid sync drops off the wi-fi
     KeepScreenOn(host != null || step is ClientStep.Working)
+
+    // only the PC hosts, the phone connects to it, like Prism
+    val isPc = app.platform.kind == DeviceKind.PC
+    val me = app.platform.kind.label.let { if (isPc) it else it.lowercase() }
+    // the sync keeps going when this page is closed
+    val appScope = app.appScope
 
     PageScaffold("Sync", onBack = navigator::back) { padding ->
         LazyColumn(
@@ -100,7 +101,7 @@ fun SyncScreen(navigator: AtlasNavigator) {
         ) {
             item {
                 Text(
-                    "Swap changes with your phone or PC over Wi-Fi. Both need Atlas open and to be on the same network. " +
+                    "Swap changes between your phone and PC over Wi-Fi. Both need Atlas open and to be on the same network. " +
                         "Nothing goes through the internet, and everything sent is locked with the code.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -109,31 +110,26 @@ fun SyncScreen(navigator: AtlasNavigator) {
 
             when (val current = step) {
                 is ClientStep.Review -> item(key = "review") {
-                    ReviewCard(current, onCancel = sync::reset, onSync = { choices -> scope.launch { sync.run(choices) } })
+                    ReviewCard(current, me, onCancel = sync::reset, onSync = { ticked -> appScope.launch { sync.run(ticked) } })
                 }
                 else -> {
-                    item(key = "host") {
-                        HostCard(
-                            host = host,
-                            status = hostStatus,
-                            deviceName = app.platform.deviceName,
-                            onToggle = { on -> scope.launch { if (on) runCatching { sync.startHosting() } else sync.stopHosting() } },
-                        )
+                    if (isPc) {
+                        item(key = "host") {
+                            HostCard(
+                                host = host,
+                                status = hostStatus,
+                                onToggle = { on -> scope.launch { if (on) runCatching { sync.startHosting() } else sync.stopHosting() } },
+                            )
+                        }
                     }
                     item(key = "connect") {
                         ConnectCard(
                             step = current,
-                            onConnect = { address, code -> scope.launch { sync.connect(address, code) } },
+                            isPc = isPc,
+                            onConnect = { address, code -> appScope.launch { sync.connect(address, code) } },
                             onReset = sync::reset,
                         )
                     }
-                }
-            }
-
-            if (peers.isNotEmpty() && step !is ClientStep.Review) {
-                item { SectionTitle("Synced before") }
-                items(peers, key = { it.peerId }) { peer ->
-                    PeerRow(peer, onForget = { scope.launch { sync.forget(peer.peerId) } })
                 }
             }
         }
@@ -141,12 +137,12 @@ fun SyncScreen(navigator: AtlasNavigator) {
 }
 
 @Composable
-private fun HostCard(host: HostInfo?, status: SyncStatus?, deviceName: String, onToggle: (Boolean) -> Unit) {
+private fun HostCard(host: HostInfo?, status: SyncStatus?, onToggle: (Boolean) -> Unit) {
     AtlasCard(Modifier.fillMaxWidth()) {
         ListItem(
             leadingContent = { Icon(Icons.Outlined.Wifi, contentDescription = null) },
-            headlineContent = { Text("Let another device connect") },
-            supportingContent = { Text("This $deviceName shows an address and a code to type on the other one") },
+            headlineContent = { Text("Let a phone connect") },
+            supportingContent = { Text("This PC shows an address and a code to type on the phone. You can leave this page and keep using Atlas while it syncs.") },
             trailingContent = { Switch(checked = host != null, onCheckedChange = onToggle) },
             colors = ListItemDefaults.colors(containerColor = androidx.compose.ui.graphics.Color.Transparent),
         )
@@ -177,7 +173,7 @@ private fun HostCard(host: HostInfo?, status: SyncStatus?, deviceName: String, o
 }
 
 @Composable
-private fun ConnectCard(step: ClientStep, onConnect: (String, String) -> Unit, onReset: () -> Unit) {
+private fun ConnectCard(step: ClientStep, isPc: Boolean, onConnect: (String, String) -> Unit, onReset: () -> Unit) {
     val settings = LocalSettings.current
     var address by rememberSaveable { mutableStateOf(settings.lastSyncAddress) }
     var code by rememberSaveable { mutableStateOf("") }
@@ -185,9 +181,9 @@ private fun ConnectCard(step: ClientStep, onConnect: (String, String) -> Unit, o
 
     AtlasCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("Connect to a device", style = MaterialTheme.typography.titleMedium)
+            Text(if (isPc) "Connect to another PC" else "Connect to your PC", style = MaterialTheme.typography.titleMedium)
             Text(
-                "Turn on \"Let another device connect\" on the other one, then type what it shows.",
+                if (isPc) "Turn on \"Let a phone connect\" on the other PC, then type what it shows." else "On the PC, open Sync and turn on \"Let a phone connect\", then type the address and code it shows.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -238,58 +234,34 @@ private fun ConnectCard(step: ClientStep, onConnect: (String, String) -> Unit, o
 }
 
 @Composable
-private fun ReviewCard(review: ClientStep.Review, onCancel: () -> Unit, onSync: (Map<String, Choice>) -> Unit) {
+private fun ReviewCard(review: ClientStep.Review, me: String, onCancel: () -> Unit, onSync: (Map<String, Boolean>) -> Unit) {
     val plan = review.plan
     val peer = review.peer.name
-    val choices = remember(plan) { mutableStateMapOf<String, Choice>().apply { plan.items.forEach { put(it.key, it.default) } } }
-    val conflicts = plan.items.filter { it.change.conflict }
-    val incoming = plan.items.filter { !it.change.conflict && it.default == Choice.THEIRS }
-    val outgoing = plan.items.filter { !it.change.conflict && it.default == Choice.MINE }
+    val ticked = remember(plan) { mutableStateMapOf<String, Boolean>().apply { putAll(plan.defaults()) } }
     val names = review.names
     val currency = LocalSettings.current.currencySymbol
     val label = remember(names, currency) { Labels(names, currency, peer) }
+    val total = plan.items.size
 
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        if (review.firstTime && total > 0) {
+            Text(
+                "First sync between these two. Anything only one side has goes across, and things both made the same way, like starter packs, are joined up instead of doubled.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        DirectionCard(Icons.Outlined.CallReceived, "From the $peer to this $me", plan.incoming, label, ticked)
+        DirectionCard(Icons.Outlined.CallMade, "From this $me to the $peer", plan.outgoing, label, ticked)
+
         Text(
-            if (plan.items.isEmpty()) "Already in sync with the $peer." else "Here's what changed since you last synced with the $peer. Untick anything you'd rather leave.",
-            style = MaterialTheme.typography.bodyLarge,
+            if (total > 0) "Tick what you want. Unticked changes are skipped (new things will be offered again next time)." else "Already in sync.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        if (review.firstTime && plan.items.isNotEmpty()) {
-            Text(
-                "First sync with this device. Anything only one side has goes across, and things both made the same way, like starter packs, are joined up instead of doubled.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-
-        if (conflicts.isNotEmpty()) {
-            AtlasCard(Modifier.fillMaxWidth()) {
-                SectionHeader(Icons.Outlined.MergeType, "Needs a decision", "Changed on both, the newer one is picked for you")
-                conflicts.forEach { item ->
-                    ConflictRow(item, label, choices[item.key] ?: item.default) { choices[item.key] = it }
-                }
-            }
-        }
-        if (incoming.isNotEmpty()) {
-            DirectionCard(Icons.Outlined.CallReceived, "From the $peer to this device", incoming, label, choices, Choice.THEIRS)
-        }
-        if (outgoing.isNotEmpty()) {
-            DirectionCard(Icons.Outlined.CallMade, "From this device to the $peer", outgoing, label, choices, Choice.MINE)
-        }
-
-        val picked = plan.items.count { (choices[it.key] ?: it.default) != Choice.SKIP }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Button(onClick = { onSync(choices.toMap()) }) {
-                Text(if (plan.items.isEmpty()) "Done" else if (picked == 1) "Sync 1 change" else "Sync $picked changes")
-            }
+            Button(onClick = { onSync(ticked.toMap()) }) { Text(if (total > 0) "Sync" else "Done") }
             OutlinedButton(onClick = onCancel) { Text("Cancel") }
-        }
-        if (picked < plan.items.size) {
-            Text(
-                "Unticked changes stay as they are and show up again next time.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
         }
     }
 }
@@ -300,23 +272,30 @@ private fun DirectionCard(
     title: String,
     items: List<PlanItem>,
     label: Labels,
-    choices: MutableMap<String, Choice>,
-    on: Choice,
+    ticked: MutableMap<String, Boolean>,
 ) {
     AtlasCard(Modifier.fillMaxWidth()) {
-        SectionHeader(icon, title, if (items.size == 1) "1 change" else "${items.size} changes")
-        items.groupBy { label.category(it) }.toSortedMap().forEach { (category, group) ->
-            CategoryGroup(category, group, label, choices, on)
+        SectionHeader(icon, title, if (items.isEmpty()) "Nothing new." else if (items.size == 1) "1 change" else "${items.size} changes")
+        if (items.isNotEmpty()) {
+            items.groupBy { label.category(it) }.toSortedMap().forEach { (category, group) ->
+                CategoryGroup(category, group, label, ticked)
+            }
+            Spacer(Modifier.height(8.dp))
         }
-        Spacer(Modifier.height(8.dp))
     }
 }
 
+// a changed-on-both item shows in both directions, ticking one unticks the other
+private fun MutableMap<String, Boolean>.tick(item: PlanItem, on: Boolean) {
+    this[item.key] = on
+    if (on) item.pairKey?.let { this[it] = false }
+}
+
 @Composable
-private fun CategoryGroup(category: String, group: List<PlanItem>, label: Labels, choices: MutableMap<String, Choice>, on: Choice) {
+private fun CategoryGroup(category: String, group: List<PlanItem>, label: Labels, ticked: MutableMap<String, Boolean>) {
     var open by remember { mutableStateOf(false) }
-    val ticked = group.count { choices[it.key] == on }
-    val state = when (ticked) {
+    val count = group.count { ticked[it.key] == true }
+    val state = when (count) {
         group.size -> ToggleableState.On
         0 -> ToggleableState.Off
         else -> ToggleableState.Indeterminate
@@ -326,25 +305,29 @@ private fun CategoryGroup(category: String, group: List<PlanItem>, label: Labels
         verticalAlignment = Alignment.CenterVertically,
     ) {
         TriStateCheckbox(state = state, onClick = {
-            val next = if (state == ToggleableState.On) Choice.SKIP else on
-            group.forEach { choices[it.key] = next }
+            val next = state != ToggleableState.On
+            group.forEach { ticked.tick(it, next) }
         })
         Column(Modifier.weight(1f)) {
             Text(category, style = MaterialTheme.typography.titleSmall)
             Text(
-                label.groupSummary(group) + if (ticked != group.size) " · $ticked of ${group.size} ticked" else "",
+                label.groupSummary(group),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        Icon(if (open) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, contentDescription = if (open) "Hide" else "Show")
-        Spacer(Modifier.width(8.dp))
+        Text(
+            if (count == group.size) "${group.size}" else "$count of ${group.size}",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        TextButton(onClick = { open = !open }) { Text(if (open) "Hide" else "Show") }
     }
     AnimatedVisibility(open) {
         Column {
             group.take(300).forEach { item ->
                 Row(Modifier.fillMaxWidth().padding(start = 40.dp, end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked = choices[item.key] == on, onCheckedChange = { yes -> choices[item.key] = if (yes) on else Choice.SKIP })
+                    Checkbox(checked = ticked[item.key] == true, onCheckedChange = { yes -> ticked.tick(item, yes) })
                     Column(Modifier.weight(1f)) {
                         Text(label.title(item), style = MaterialTheme.typography.bodyMedium)
                         Text(label.detail(item), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -358,32 +341,6 @@ private fun CategoryGroup(category: String, group: List<PlanItem>, label: Labels
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun ConflictRow(item: PlanItem, label: Labels, choice: Choice, onChoose: (Choice) -> Unit) {
-    val options = buildList {
-        add(Choice.MINE to "This one")
-        add(Choice.THEIRS to "Theirs")
-        if (item.canKeepBoth) add(Choice.BOTH to "Both")
-        add(Choice.SKIP to "Skip")
-    }
-    Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-        Text(label.title(item), style = MaterialTheme.typography.bodyLarge)
-        Text(label.detail(item), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Spacer(Modifier.height(8.dp))
-        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-            options.forEachIndexed { index, (value, text) ->
-                SegmentedButton(
-                    selected = choice == value,
-                    onClick = { onChoose(value) },
-                    shape = SegmentedButtonDefaults.itemShape(index, options.size),
-                ) { Text(text, maxLines = 1) }
-            }
-        }
-    }
-    HorizontalDivider(Modifier.padding(horizontal = 16.dp))
-}
-
 @Composable
 private fun SectionHeader(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, subtitle: String) {
     ListItem(
@@ -391,29 +348,6 @@ private fun SectionHeader(icon: androidx.compose.ui.graphics.vector.ImageVector,
         headlineContent = { Text(title, fontWeight = FontWeight.SemiBold) },
         supportingContent = { Text(subtitle) },
         colors = ListItemDefaults.colors(containerColor = androidx.compose.ui.graphics.Color.Transparent),
-    )
-}
-
-@Composable
-private fun PeerRow(peer: SyncPeer, onForget: () -> Unit) {
-    var asking by remember { mutableStateOf(false) }
-    val time = remember(peer.lastSync) {
-        DateTimeFormatter.ofPattern("d MMM, HH:mm").format(Instant.ofEpochMilli(peer.lastSync).atZone(ZoneId.systemDefault()))
-    }
-    ListItem(
-        leadingContent = { Icon(if (peer.kind == "PC") Icons.Outlined.Computer else Icons.Outlined.PhoneAndroid, contentDescription = null) },
-        headlineContent = { Text(peer.name) },
-        supportingContent = { Text(if (asking) "Next sync compares everything from scratch" else "Last synced $time" + (peer.address?.let { " · $it" } ?: "")) },
-        trailingContent = {
-            if (asking) {
-                Row {
-                    TextButton(onClick = { asking = false }) { Text("Keep") }
-                    TextButton(onClick = onForget) { Text("Forget") }
-                }
-            } else {
-                TextButton(onClick = { asking = true }) { Text("Forget") }
-            }
-        },
     )
 }
 
