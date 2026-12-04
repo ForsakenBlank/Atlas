@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.6
+
+* **Updating on Linux works again**: Update in Settings → About failed with "Cannot run program "sh" ... Failed to
+  exec spawn helper". Atlas moved its own folder aside before starting the helper that restarts it, and Java needs a
+  file from that folder to start anything. The helper now starts first and swaps the folders once Atlas has closed.
+  Versions before this one can't update themselves on Linux, so get this one by hand (Linux steps in the README), after that
+  updates work from inside Atlas.
+
 ## 1.0.5
 
 **Update both the phone and the PC.**

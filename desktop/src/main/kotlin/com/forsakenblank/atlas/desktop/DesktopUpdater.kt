@@ -62,19 +62,23 @@ class DesktopUpdater(private val dataDir: File) : Updater {
         if (p.waitFor() != 0) error("tar failed: ${text.take(300)}")
     }
 
-    // linux lets a running program's folder be renamed: swap now, then start the new one once this one is gone
+    // java starts every process through lib/jspawnhelper inside the app folder, so the folder can not be moved
+    // before the helper is running. the helper waits for atlas to close, swaps the folders and starts the new one
     private fun swapOnLinux(stage: File, here: File, fresh: File) {
         val old = File(here.path + ".old")
-        old.deleteRecursively()
-        if (!here.renameTo(old)) error("Could not move ${here.path} aside")
-        if (!fresh.renameTo(here)) {
-            old.renameTo(here)
-            error("Could not put the new version in place")
-        }
-        stage.deleteRecursively()
         val pid = ProcessHandle.current().pid()
-        val script = "while kill -0 $pid 2>/dev/null; do sleep 0.2; done; rm -rf '${old.path}'; exec '${File(here, "bin/Atlas").path}'"
-        ProcessBuilder("sh", "-c", script).inheritIO().start()
+        fun q(f: File) = "'" + f.path.replace("'", "'\\''") + "'"
+        val script = listOf(
+            "while kill -0 $pid 2>/dev/null; do sleep 0.2; done",
+            "rm -rf ${q(old)}",
+            "if mv ${q(here)} ${q(old)}; then",
+            "  if mv ${q(fresh)} ${q(here)}; then rm -rf ${q(stage)} ${q(old)}; else mv ${q(old)} ${q(here)}; fi",
+            "fi",
+            "exec ${q(File(here, "bin/Atlas"))}",
+        ).joinToString("\n")
+        // its own session, so closing atlas's terminal or window does not take the helper with it
+        val shell = if (File("/usr/bin/setsid").canExecute()) listOf("/usr/bin/setsid", "/bin/sh", "-c", script) else listOf("/bin/sh", "-c", script)
+        ProcessBuilder(shell).redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectErrorStream(true).start()
         exitProcess(0)
     }
 
