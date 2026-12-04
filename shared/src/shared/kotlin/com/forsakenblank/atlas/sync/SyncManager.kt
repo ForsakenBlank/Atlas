@@ -111,7 +111,7 @@ class SyncManager(private val app: AtlasApp) {
         throw e
     } catch (e: Exception) {
         val me = app.platform.kind.label
-        val detail = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
+        val detail = explain(e)
         val why = if (request.str("action") == "apply") {
             "The $me couldn't save what the ${request.str("name") ?: "other device"} sent ($detail). Nothing was changed on the $me."
         } else {
@@ -151,13 +151,20 @@ class SyncManager(private val app: AtlasApp) {
                 val upserts = json.decodeFromJsonElement(records, request.getValue("upserts"))
                 val deletes = json.decodeFromJsonElement(refs, request.getValue("deletes"))
                 val links = json.decodeFromJsonElement(relinks, request.getValue("relinks"))
-                store.apply(upserts, deletes, links)
-                // the sync point is what this device holds now, whatever the other one remembers
-                savePeer(Peer(request.str("peerId").orEmpty(), name, request.str("kind") ?: "Device"), null, ownPoint())
+                val skipped = store.apply(upserts, deletes, links)
+                // the sync point is what this device holds now, whatever the other one remembers. everything is
+                // already saved by here, so a point that can't be kept only means the next sync compares more
+                runCatching { savePeer(Peer(request.str("peerId").orEmpty(), name, request.str("kind") ?: "Device"), null, ownPoint()) }
                 if (syncId.isNotEmpty()) applied += syncId
-                val count = upserts.size + deletes.size
-                _hostStatus.value = SyncStatus("Synced with $name" + if (count > 0) " · ${changes(count)} received" else " · nothing new")
-                buildJsonObject { put("ok", true) }
+                val count = upserts.size + deletes.size - skipped.size
+                _hostStatus.value = SyncStatus(
+                    "Synced with $name" + (if (count > 0) " · ${changes(count)} received" else " · nothing new") +
+                        if (skipped.isNotEmpty()) ". Couldn't save ${skipped.size}: ${skipped.take(5).joinToString("; ")}" else "",
+                )
+                buildJsonObject {
+                    put("ok", true)
+                    put("skipped", JsonArray(skipped.map(::JsonPrimitive)))
+                }
             }
             else -> throw SyncException("This version of Atlas doesn't know that request")
         }
@@ -209,11 +216,11 @@ class SyncManager(private val app: AtlasApp) {
             val result = withContext(Dispatchers.Default) { current.plan.resolve(ticked) }
             _client.value = ClientStep.Working(SyncStatus("Saving here…"))
             // this side first, if sending fails nothing is remembered and the same changes are offered again
-            try {
+            val skippedHere = try {
                 store.apply(result.localUpserts, result.localDeletes, emptyList())
             } catch (e: Exception) {
                 val me = app.platform.kind.label
-                val detail = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
+                val detail = explain(e)
                 throw SyncException("The $me couldn't save what the ${peer.name} sent ($detail). Nothing was changed on either device.")
             }
             val point = ownPoint()
@@ -227,15 +234,22 @@ class SyncManager(private val app: AtlasApp) {
                 put("relinks", json.encodeToJsonElement(relinks, result.relinks))
                 put("baseline", json.encodeToJsonElement(baselines, point))
             }
-            SyncWire.call(current.address, current.key, request) { fraction ->
+            val reply = SyncWire.call(current.address, current.key, request) { fraction ->
                 _client.value = ClientStep.Working(SyncStatus("Sending to the ${peer.name}…", fraction))
             }
             savePeer(peer, current.address, point)
 
-            val here = result.localUpserts.size + result.localDeletes.size
-            val there = result.remoteUpserts.size + result.remoteDeletes.size
+            val skippedThere = (reply["skipped"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
+            val here = result.localUpserts.size + result.localDeletes.size - skippedHere.size
+            val there = result.remoteUpserts.size + result.remoteDeletes.size - skippedThere.size
+            val me = app.platform.kind.label.lowercase()
+            val notes = buildList {
+                if (skippedHere.isNotEmpty()) add("Couldn't save ${skippedHere.size} on this $me: ${skippedHere.take(5).joinToString("; ")}")
+                if (skippedThere.isNotEmpty()) add("Couldn't save ${skippedThere.size} on the ${peer.name}: ${skippedThere.take(5).joinToString("; ")}")
+            }
             _client.value = ClientStep.Done(
-                if (here + there == 0) "Already in sync with the ${peer.name}" else "Synced with the ${peer.name}: ${changes(here)} here, ${changes(there)} there",
+                (if (here + there == 0 && notes.isEmpty()) "Already in sync with the ${peer.name}" else "Synced with the ${peer.name}: ${changes(here)} here, ${changes(there)} there") +
+                    notes.joinToString("") { ". $it" } + if (notes.isNotEmpty()) ". They're offered again next sync." else "",
             )
         } catch (e: Exception) {
             _client.value = ClientStep.Failed(e.message ?: "Sync failed")

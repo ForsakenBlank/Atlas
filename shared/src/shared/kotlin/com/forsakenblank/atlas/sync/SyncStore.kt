@@ -120,8 +120,19 @@ class SyncStore(
         return out
     }
 
-    // writes what came from the other device in one go, parents before the rows that point at them
-    suspend fun apply(upserts: List<SyncRecord>, deletes: List<RecordRef>, relinks: List<Relink>) {
+    // writes what came from the other device in one go, parents before the rows that point at them. a row that
+    // can't be saved is left out and named in what comes back, the rest is still saved; it is offered again next sync
+    suspend fun apply(upserts: List<SyncRecord>, deletes: List<RecordRef>, relinks: List<Relink>): List<String> {
+        val problems = mutableListOf<String>()
+        suspend fun guarded(record: SyncRecord?, ref: RecordRef, block: suspend () -> Unit) {
+            try {
+                block()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                problems += "${describe(record, ref)}: ${explain(e)}"
+            }
+        }
         val themes = upserts.filter { it.kind == Kind.THEME }
         val themeDeletes = deletes.filter { it.kind == Kind.THEME }.map { it.uid }.toSet()
 
@@ -134,22 +145,21 @@ class SyncStore(
             val running = db.trackers().all().associate { it.itemId to it.runningSince }
 
             for (kind in Kind.order.asReversed()) {
-                for (ref in deletes.filter { it.kind == kind }) delete(ref, book)
+                for (ref in deletes.filter { it.kind == kind }) guarded(null, ref) { delete(ref, book) }
             }
             val byKind = upserts.groupBy { it.kind }
             for (kind in Kind.order) {
                 val rows = byKind[kind].orEmpty()
                 when (kind) {
-                    Kind.ITEM -> parentsFirst(rows).forEach { writeItem(it, book, running) }
-                    Kind.DAY_NOTE -> rows.forEach { writeDayNote(it) }
+                    Kind.ITEM -> parentsFirst(rows).forEach { guarded(it, RecordRef(it.kind, it.uid)) { writeItem(it, book, running) } }
+                    Kind.DAY_NOTE -> rows.forEach { guarded(it, RecordRef(it.kind, it.uid)) { writeDayNote(it) } }
                     Kind.THEME -> Unit
-                    else -> rows.forEach { writeRow(it, book) }
+                    else -> rows.forEach { guarded(it, RecordRef(it.kind, it.uid)) { writeRow(it, book) } }
                 }
             }
-            // whichever row held these uids before gives them up first, the table allows one row per uid
+            // a uid names one row: replacing drops whichever row held it before, and this row's old uid
             val ids = book.changed
-            ids.forEach { dao.forgetUid(it.kind, it.uid) }
-            if (ids.isNotEmpty()) dao.upsertIds(ids)
+            if (ids.isNotEmpty()) dao.putIds(ids)
         }
 
         if (themes.isNotEmpty() || themeDeletes.isNotEmpty()) {
@@ -166,6 +176,21 @@ class SyncStore(
                 }
             }
         }
+        return problems
+    }
+
+    private fun describe(record: SyncRecord?, ref: RecordRef): String {
+        val name = record?.let { it.text("name") ?: it.text("title") }?.takeIf { it.isNotBlank() }
+        val what = when (ref.kind) {
+            Kind.ITEM -> record?.text("type")?.lowercase() ?: "item"
+            Kind.LOG -> "tracker log"
+            Kind.ENTRY -> "money entry"
+            Kind.QUICK -> "quick money button"
+            Kind.ACCOUNT -> "money account"
+            Kind.DAY_NOTE -> "day note"
+            else -> ref.kind
+        }
+        return if (name != null) "$what \"$name\"" else what
     }
 
     private suspend fun writeItem(record: SyncRecord, book: IdBook, running: Map<Long, Long?>) {
@@ -173,11 +198,11 @@ class SyncStore(
         val local = book.local(Kind.ITEM, record.uid)
         val base = JsonObject(f - setOf("note", "sheet", "tracker", "tags") + mapOf(
             "id" to JsonPrimitive(local ?: 0L),
-            "parentId" to book.local(Kind.ITEM, record.text("parentId")).toJson(),
+            "parentId" to present(Kind.ITEM, book.local(Kind.ITEM, record.text("parentId"))).toJson(),
         ))
         val item = json.decodeFromJsonElement(Item.serializer(), base)
-        val id = local ?: dao.item(item)
-        if (local != null) dao.item(item) else book.link(Kind.ITEM, id, record.uid)
+        val id = put(local, { dao.updateItem(item) }, { dao.insertItem(item) })
+        if (id != local) book.link(Kind.ITEM, id, record.uid)
 
         dao.dropNote(id)
         record.obj("note")?.let { dao.note(json.decodeFromJsonElement(NoteBody.serializer(), it.with("itemId", id))) }
@@ -205,26 +230,42 @@ class SyncStore(
         val shape = shapes[record.kind] ?: return
         val fields = record.fields.toMutableMap()
         for ((field, target) in Kind.links[record.kind].orEmpty()) {
-            val local = book.local(target, record.text(field))
+            val local = present(target, book.local(target, record.text(field)))
             // a log for a tracker that is not here can not be saved, it comes across next time
-            if (local == null && Kind.required[record.kind] == field) return
+            if (local == null && Kind.required[record.kind] == field) error("what it belongs to isn't on this device")
             fields[field] = local.toJson()
         }
         val local = book.local(record.kind, record.uid)
         fields["id"] = JsonPrimitive(local ?: 0L)
-        val id = writeTyped(record.kind, JsonObject(fields))
-        if (local == null) book.link(record.kind, id, record.uid)
+        val id = writeTyped(record.kind, JsonObject(fields), local)
+        if (id != local) book.link(record.kind, id, record.uid)
     }
 
-    private suspend fun writeTyped(kind: String, fields: JsonObject): Long = when (kind) {
+    // the local id, if that row is really there: sync_ids can outlive a row deleted some other way
+    private suspend fun present(kind: String, local: Long?): Long? = local?.takeIf {
+        when (kind) {
+            Kind.ITEM -> dao.hasItem(it)
+            Kind.SUBJECT -> dao.hasSubject(it)
+            Kind.ACCOUNT -> dao.hasAccount(it)
+            else -> true
+        }
+    }
+
+    // updates the row when it is there, otherwise inserts it (under its old id when it had one)
+    private suspend fun put(local: Long?, update: suspend () -> Int, insert: suspend () -> Long): Long {
+        if (local != null && local > 0 && update() > 0) return local
+        return insert()
+    }
+
+    private suspend fun writeTyped(kind: String, fields: JsonObject, local: Long?): Long = when (kind) {
         Kind.LOG -> dao.log(json.decodeFromJsonElement(LogEntry.serializer(), fields))
         Kind.EVENT -> dao.event(json.decodeFromJsonElement(Event.serializer(), fields))
         Kind.TASK -> dao.task(json.decodeFromJsonElement(Task.serializer(), fields))
-        Kind.SUBJECT -> dao.subject(json.decodeFromJsonElement(Subject.serializer(), fields))
+        Kind.SUBJECT -> json.decodeFromJsonElement(Subject.serializer(), fields).let { row -> put(local, { dao.updateSubject(row) }, { dao.insertSubject(row) }) }
         Kind.SLOT -> dao.slot(json.decodeFromJsonElement(TimetableSlot.serializer(), fields))
         Kind.TERM -> dao.term(json.decodeFromJsonElement(Term.serializer(), fields))
         Kind.COUNTDOWN -> dao.countdown(json.decodeFromJsonElement(Countdown.serializer(), fields))
-        Kind.ACCOUNT -> dao.account(json.decodeFromJsonElement(MoneyAccount.serializer(), fields))
+        Kind.ACCOUNT -> json.decodeFromJsonElement(MoneyAccount.serializer(), fields).let { row -> put(local, { dao.updateAccount(row) }, { dao.insertAccount(row) }) }
         Kind.ENTRY -> dao.entry(json.decodeFromJsonElement(MoneyEntry.serializer(), fields))
         Kind.QUICK -> dao.quick(json.decodeFromJsonElement(MoneyQuick.serializer(), fields))
         else -> error("Nothing writes $kind")
@@ -290,3 +331,25 @@ data class Relink(val kind: String, val from: String, val to: String)
 
 // the id Luminescent's current theme travels under
 const val LUMINESCENT_THEME = "luminescent-current"
+
+// a sentence for why a row could not be saved, sqlite's own text is often only an error number
+internal fun explain(e: Throwable): String {
+    val text = generateSequence(e) { it.cause }.mapNotNull { it.message?.trim()?.takeIf(String::isNotEmpty) }.firstOrNull().orEmpty()
+    val code = Regex("""Error code: ?(\d+)""").find(text)?.groupValues?.get(1)?.toIntOrNull()
+    val detail = text.substringAfter("message: ", "").trim()
+    val plain = when {
+        "FOREIGN KEY" in text -> "something it belongs to isn't on this device"
+        "UNIQUE" in text -> "it clashes with something already here"
+        "NOT NULL" in text -> "a part of it is missing"
+        code == 19 -> "it doesn't fit with what is already here (sqlite constraint)"
+        code == 5 || code == 6 -> "the database is busy, is Atlas open twice?"
+        code != null -> "database error $code"
+        text.startsWith("Error code") -> "database error"
+        else -> null
+    }
+    return when {
+        plain == null -> text.ifEmpty { e.javaClass.simpleName }
+        detail.isNotEmpty() && detail != text -> "$plain ($detail)"
+        else -> plain
+    }
+}

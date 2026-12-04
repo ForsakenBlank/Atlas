@@ -3,8 +3,10 @@ package com.forsakenblank.atlas.data
 import androidx.room.Dao
 import androidx.room.Entity
 import androidx.room.Index
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Update
 import androidx.room.Query
-import androidx.room.Upsert
 
 // every row that syncs gets a name that is the same on every device, ids from autoincrement are not
 @Entity(tableName = "sync_ids", primaryKeys = ["kind", "localId"], indices = [Index(value = ["kind", "uid"], unique = true)])
@@ -31,7 +33,7 @@ interface SyncDao {
     @Query("SELECT * FROM sync_ids")
     suspend fun allIds(): List<SyncId>
 
-    @Upsert
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertIds(ids: List<SyncId>)
 
     @Query("DELETE FROM sync_ids WHERE kind = :kind AND localId = :localId")
@@ -46,28 +48,42 @@ interface SyncDao {
     @Query("SELECT * FROM sync_peers WHERE peerId = :peerId")
     suspend fun peer(peerId: String): SyncPeer?
 
-    @Upsert
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun savePeer(peer: SyncPeer)
 
     @Query("DELETE FROM sync_peers WHERE peerId = :peerId")
     suspend fun forgetPeer(peerId: String)
 
-    // sync writes rows straight in, with ids it already knows
-    @Upsert suspend fun item(item: Item): Long
-    @Upsert suspend fun note(body: NoteBody)
-    @Upsert suspend fun sheet(body: SheetBody)
-    @Upsert suspend fun tracker(tracker: Tracker)
-    @Upsert suspend fun log(entry: LogEntry): Long
-    @Upsert suspend fun event(event: Event): Long
-    @Upsert suspend fun task(task: Task): Long
-    @Upsert suspend fun subject(subject: Subject): Long
-    @Upsert suspend fun slot(slot: TimetableSlot): Long
-    @Upsert suspend fun term(term: Term): Long
-    @Upsert suspend fun countdown(countdown: Countdown): Long
-    @Upsert suspend fun account(account: MoneyAccount): Long
-    @Upsert suspend fun entry(entry: MoneyEntry): Long
-    @Upsert suspend fun quick(quick: MoneyQuick): Long
-    @Upsert suspend fun dayNote(note: DayNote)
+    // sync writes rows straight in, with ids it already knows. nothing here relies on @Upsert, which decides
+    // between insert and update by reading sqlite's error text: rows that other rows hang off (items, subjects,
+    // accounts) are updated or inserted, the rest are replaced, which never touches another table
+    @Insert suspend fun insertItem(item: Item): Long
+    @Update suspend fun updateItem(item: Item): Int
+    @Insert suspend fun insertSubject(subject: Subject): Long
+    @Update suspend fun updateSubject(subject: Subject): Int
+    @Insert suspend fun insertAccount(account: MoneyAccount): Long
+    @Update suspend fun updateAccount(account: MoneyAccount): Int
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun note(body: NoteBody)
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun sheet(body: SheetBody)
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun tracker(tracker: Tracker)
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun log(entry: LogEntry): Long
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun event(event: Event): Long
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun task(task: Task): Long
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun slot(slot: TimetableSlot): Long
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun term(term: Term): Long
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun countdown(countdown: Countdown): Long
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun entry(entry: MoneyEntry): Long
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun quick(quick: MoneyQuick): Long
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun dayNote(note: DayNote)
+
+    // a uid names one row: a row that held it before, or another uid for this row, makes way
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putIds(ids: List<SyncId>)
+
+    // sync_ids can still name a row that was deleted since, so a link is only trusted once the row is there
+    @Query("SELECT EXISTS(SELECT 1 FROM items WHERE id = :id)") suspend fun hasItem(id: Long): Boolean
+    @Query("SELECT EXISTS(SELECT 1 FROM subjects WHERE id = :id)") suspend fun hasSubject(id: Long): Boolean
+    @Query("SELECT EXISTS(SELECT 1 FROM money_accounts WHERE id = :id)") suspend fun hasAccount(id: Long): Boolean
 
     @Query("DELETE FROM trackers WHERE itemId = :itemId") suspend fun dropTracker(itemId: Long)
     @Query("DELETE FROM note_bodies WHERE itemId = :itemId") suspend fun dropNote(itemId: Long)

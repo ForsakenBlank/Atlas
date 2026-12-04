@@ -3,6 +3,11 @@ package com.forsakenblank.atlas
 import androidx.compose.material3.ColorScheme
 import androidx.compose.runtime.Composable
 import com.forsakenblank.atlas.data.Backup
+import com.forsakenblank.atlas.data.Countdown
+import com.forsakenblank.atlas.data.CountdownKind
+import com.forsakenblank.atlas.data.Event
+import com.forsakenblank.atlas.data.StarterPacks
+import com.forsakenblank.atlas.data.Term
 import com.forsakenblank.atlas.data.ItemType
 import com.forsakenblank.atlas.data.MoneyAccount
 import com.forsakenblank.atlas.data.MoneyEntry
@@ -233,7 +238,37 @@ class SyncRepeatTest {
         }
     }
 
-    private suspend fun use(app: AtlasApp, random: Random, n: Int) {
+    // like using it for real: both start with starter packs, the phone connects to the pc and ticks one kind at a time
+    @Test
+    fun onePhoneOnePcOneKindAtATime() = runBlocking {
+        repeat(30) { seed ->
+            val random = Random(1000 + seed)
+            val phone = device("p-$seed", DeviceKind.PHONE)
+            val pc = device("c-$seed", DeviceKind.PC)
+            StarterPacks.take(2).forEach { phone.repository.addStarterPack(it); pc.repository.addStarterPack(it) }
+            var made = 0
+            repeat(8) { round ->
+                repeat(12) { use(if (random.nextBoolean()) phone else pc, random, made++, rich = true) }
+                pc.sync.startHosting(port = 0)
+                try {
+                    val info = pc.sync.host.value!!
+                    phone.sync.connect("127.0.0.1:${info.port}", info.code)
+                    val review = phone.sync.client.value
+                    assertTrue("seed $seed round $round: expected a review, got $review", review is ClientStep.Review)
+                    val plan = (review as ClientStep.Review).plan
+                    val kinds = plan.items.map { it.kind }.distinct()
+                    val pick = kinds.randomOrNull(random)
+                    phone.sync.run(plan.items.associate { it.key to (it.kind == pick && it.default) })
+                    val done = phone.sync.client.value
+                    assertTrue("seed $seed round $round kind $pick: $done (pc: ${pc.sync.hostStatus.value?.text})", done is ClientStep.Done)
+                } finally {
+                    pc.sync.stopHosting()
+                }
+            }
+        }
+    }
+
+    private suspend fun use(app: AtlasApp, random: Random, n: Int, rich: Boolean = false) {
         val r = app.repository
         val items = app.database.items().all()
         val trackers = items.filter { it.type == ItemType.TRACKER }
@@ -241,6 +276,28 @@ class SyncRepeatTest {
         val snapshot = r.snapshot()
         val accounts = snapshot.moneyAccounts
         val subjects = snapshot.subjects
+        if (rich && random.nextInt(2) == 0) {
+            val events = r.snapshot().events
+            val tasks = r.snapshot().tasks
+            val countdowns = r.snapshot().countdowns
+            when (random.nextInt(14)) {
+                0 -> r.saveEvent(Event(title = "Event ${n % 4}", startsAt = 1_800_000_000_000 + n * 3_600_000L, endsAt = 1_800_000_000_000 + n * 3_600_000L + 1_800_000))
+                1 -> events.randomOrNull(random)?.let { r.saveEvent(it.copy(title = it.title + " edited")) }
+                2 -> events.randomOrNull(random)?.let { r.deleteEvent(it.id) }
+                3 -> tasks.randomOrNull(random)?.let { r.saveTask(it.copy(title = it.title + "!", done = !it.done)) }
+                4 -> tasks.randomOrNull(random)?.let { r.deleteTask(it.id) }
+                5 -> r.saveCountdown(Countdown(title = "Countdown ${n % 3}", date = 20_000L + n, kind = CountdownKind.EVENT))
+                6 -> countdowns.randomOrNull(random)?.let { r.deleteCountdown(it.id) }
+                7 -> r.saveDayNote(20_000L + n % 5, "day $n")
+                8 -> items.filter { it.id != 1L }.randomOrNull(random)?.let { r.rename(it, it.name + " x") }
+                9 -> items.filter { it.id != 1L }.randomOrNull(random)?.let { r.move(it, items.filter { f -> f.type == ItemType.FOLDER && f.id != it.id }.randomOrNull(random)?.id) }
+                10 -> subjects.randomOrNull(random)?.let { r.deleteSubject(it.id) }
+                11 -> r.saveTerm(Term(name = "Term ${n % 2}", startDay = 20_000L + n, endDay = 20_090L + n))
+                12 -> trackers.randomOrNull(random)?.let { t -> app.database.trackers().get(t.id)?.let { r.updateTracker(it.copy(dailyGoal = n % 50 + 1)) } }
+                13 -> trackers.randomOrNull(random)?.let { r.setArchived(listOf(it.id), random.nextBoolean()) }
+            }
+            return
+        }
         when (random.nextInt(18)) {
             0 -> r.createNote(null, "Note ${n % 5}")
             1 -> r.createTracker("Tracker ${n % 3}", TrackerKind.TIMER, null, null, null, null, true)

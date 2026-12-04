@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.0.7
+
+**Update both the phone and the PC.**
+
+* **Sync saves on the PC again**: syncing anything but tracker logs could fail with "The PC couldn't save what the
+  phone sent (Error code: ...)". Saving a synced row no longer depends on reading SQLite's error text to tell a new
+  row from one that is already there, and a link to a row (a folder, subject or account) is only used once that row
+  is really on the device.
+* **One bad row no longer stops the sync**: everything that can be saved is saved. Anything that can't is named at
+  the end with the reason in words, like `note "Shopping": something it belongs to isn't on this device`, and it is
+  offered again next sync.
+
 ## 1.0.6
 
 * **Updating on Linux works again**: Update in Settings → About failed with "Cannot run program "sh" ... Failed to
