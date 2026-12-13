@@ -418,3 +418,37 @@ fun workingDaysBetween(from: LocalDate, to: LocalDate): Long {
     }
     return count
 }
+
+// best value: what one unit of a pack costs, so packs of different sizes can be compared
+enum class PackUnit(val label: String, val base: String, val factor: Double) {
+    GRAM("g", "100 g", 0.01), KILO("kg", "100 g", 10.0),
+    MILLILITRE("ml", "100 ml", 0.01), LITRE("l", "100 ml", 10.0),
+    ITEM("items", "item", 1.0),
+}
+
+// pence per 100 g, 100 ml or item, null when the numbers do not make sense
+fun unitPrice(pricePence: Long, quantity: Double, unit: PackUnit, packs: Int = 1): Double? {
+    if (quantity <= 0 || pricePence <= 0 || packs <= 0) return null
+    val baseUnits = quantity * unit.factor * packs
+    return pricePence / baseUnits
+}
+
+// teams of as even a size as possible, people shuffled first
+fun <T> splitIntoNTeams(people: List<T>, teams: Int, random: Random = Random.Default): List<List<T>> {
+    if (teams <= 0 || people.isEmpty()) return emptyList()
+    val shuffled = people.shuffled(random)
+    return List(teams) { t -> shuffled.filterIndexed { i, _ -> i % teams == t } }
+}
+
+// a knockout bracket, the first round padded with byes up to a power of two
+fun <T> firstRound(players: List<T>, random: Random? = null): List<Pair<T?, T?>> {
+    if (players.isEmpty()) return emptyList()
+    val list = if (random != null) players.shuffled(random) else players
+    var size = 1
+    while (size < list.size) size *= 2
+    val padded: List<T?> = list + List(size - list.size) { null }
+    // byes are spread so two byes never meet
+    val top = padded.take(size / 2)
+    val bottom = padded.drop(size / 2).reversed()
+    return top.zip(bottom)
+}

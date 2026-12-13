@@ -54,7 +54,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import com.forsakenblank.atlas.ui.common.Icon
-import androidx.compose.material3.IconButton
+import com.forsakenblank.atlas.ui.common.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarDefaults
@@ -145,6 +145,42 @@ import com.forsakenblank.atlas.ui.insights.InsightsScreen
 import com.forsakenblank.atlas.ui.habits.HabitsScreen
 import com.forsakenblank.atlas.ui.journal.JournalScreen
 import com.forsakenblank.atlas.Launch
+import androidx.compose.material.icons.filled.HourglassTop
+import androidx.compose.material.icons.outlined.HourglassTop
+import androidx.compose.material.icons.filled.DataUsage
+import androidx.compose.material.icons.outlined.DataUsage
+import androidx.compose.material.icons.filled.Handyman
+import androidx.compose.material.icons.outlined.Handyman
+import androidx.compose.material.icons.filled.Scoreboard
+import androidx.compose.material.icons.outlined.Scoreboard
+import androidx.compose.material.icons.outlined.Menu
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Bolt
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.navigation.NavGraphBuilder
+import com.forsakenblank.atlas.data.SidebarMode
+import com.forsakenblank.atlas.ui.common.MenuHost
+import com.forsakenblank.atlas.ui.common.MenuLayer
+import com.forsakenblank.atlas.ui.explorer.ArchiveScreen
+import com.forsakenblank.atlas.ui.score.ScoreGameScreen
+import com.forsakenblank.atlas.ui.score.ScoreScreen
+import com.forsakenblank.atlas.ui.shell.Backdrop
+import com.forsakenblank.atlas.ui.shell.CommandPalette
+import com.forsakenblank.atlas.ui.shell.LocalShellActions
+import com.forsakenblank.atlas.ui.shell.LocalWindowClass
+import com.forsakenblank.atlas.ui.shell.QuickAdd
+import com.forsakenblank.atlas.ui.shell.QuickLog
+import com.forsakenblank.atlas.ui.shell.ShellActions
+import com.forsakenblank.atlas.ui.shell.Sidebar
+import com.forsakenblank.atlas.ui.shell.WindowClass
+import com.forsakenblank.atlas.ui.shell.hasBackdrop
+import com.forsakenblank.atlas.ui.shell.windowClassFor
 
 fun sectionIcon(section: Section, selected: Boolean): ImageVector = when (section) {
     Section.HOME -> if (selected) Icons.Filled.Home else Icons.Outlined.Home
@@ -153,11 +189,13 @@ fun sectionIcon(section: Section, selected: Boolean): ImageVector = when (sectio
     Section.CALENDAR -> if (selected) Icons.Filled.CalendarMonth else Icons.Outlined.CalendarMonth
     Section.TIMETABLE -> if (selected) Icons.Filled.School else Icons.Outlined.School
     Section.TASKS -> if (selected) Icons.Filled.Checklist else Icons.Outlined.Checklist
-    Section.COUNTDOWNS -> if (selected) Icons.Filled.Cake else Icons.Outlined.Cake
+    Section.COUNTDOWNS -> if (selected) Icons.Filled.HourglassTop else Icons.Outlined.HourglassTop
     Section.MONEY -> if (selected) Icons.Filled.AccountBalanceWallet else Icons.Outlined.AccountBalanceWallet
-    Section.TRACK -> if (selected) Icons.Filled.Insights else Icons.Outlined.Insights
+    // a ring like the tracker cards, Insights keeps the chart with the sparkle
+    Section.TRACK -> if (selected) Icons.Filled.DataUsage else Icons.Outlined.DataUsage
     Section.FOCUS -> if (selected) Icons.Filled.Timer else Icons.Outlined.Timer
-    Section.TOOLS -> if (selected) Icons.Filled.Calculate else Icons.Outlined.Calculate
+    Section.TOOLS -> if (selected) Icons.Filled.Handyman else Icons.Outlined.Handyman
+    Section.SCORE -> if (selected) Icons.Filled.Scoreboard else Icons.Outlined.Scoreboard
     Section.JOURNAL -> if (selected) Icons.Filled.AutoStories else Icons.Outlined.AutoStories
     Section.HABITS -> if (selected) Icons.Filled.TaskAlt else Icons.Outlined.TaskAlt
     Section.INSIGHTS -> if (selected) Icons.Filled.Insights else Icons.Outlined.Insights
@@ -240,18 +278,25 @@ private class Motion(private val settings: () -> AppSettings) {
 
 @Composable
 fun AtlasRoot() = BoxWithConstraints(Modifier.fillMaxSize()) {
-    // a pc window or a tablet gets every section in a rail down the side instead of five tabs at the bottom
-    AtlasRootContent(wide = maxWidth >= 840.dp)
+    // a phone gets a bar along the bottom, half a monitor an icon rail and anything wider the labelled sidebar
+    val windowClass = windowClassFor(maxWidth)
+    CompositionLocalProvider(LocalWindowClass provides windowClass) {
+        AtlasRootContent(windowClass)
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun AtlasRootContent(wide: Boolean) {
+private fun AtlasRootContent(windowClass: WindowClass) {
     val settings = LocalSettings.current
     val app = atlasApp()
     val nav = rememberNavController()
     val navigator = remember(nav) { AtlasNavigator(nav) }
     val snackbar = remember { SnackbarHostState() }
+    val shell = remember { ShellActions() }
+    val chrome = remember { AppChrome() }
+    val menus = remember { MenuHost() }
+    val pc = platform().kind == DeviceKind.PC
     // shortcuts, the widget and the quick settings tile land here
     LaunchedEffect(Unit) {
         app.launches.collect { launch ->
@@ -262,6 +307,13 @@ private fun AtlasRootContent(wide: Boolean) {
                 Launch.JOURNAL -> navigator.openSection(Section.JOURNAL, isTab = false)
                 Launch.HABITS -> navigator.openSection(Section.HABITS, isTab = false)
                 Launch.SYNC -> navigator.openSync()
+                Launch.QUICK_LOG -> shell.quickLog = true
+                Launch.QUICK_ADD -> shell.quickAdd = ""
+                Launch.PALETTE -> shell.palette = true
+                Launch.SCORE -> {
+                    val last = app.settings.value?.lastScoreGame
+                    if (last != null && app.repository.scoreGame(last) != null) navigator.openScoreGame(last) else navigator.openSection(Section.SCORE, isTab = false)
+                }
                 Launch.FOCUS -> {
                     navigator.openSection(Section.FOCUS, isTab = false)
                     if (!app.focusTimer.state.value.running) app.focusTimer.start()
@@ -281,13 +333,17 @@ private fun AtlasRootContent(wide: Boolean) {
         }
     }
     // on the pc, escape and the mouse back button step back a page like the phone's back gesture
-    if (platform().kind == DeviceKind.PC) BackHandler { navigator.back() }
+    if (pc) BackHandler { navigator.back() }
     val backStack by nav.currentBackStackEntryAsState()
     val route = backStack?.destination?.route
     val tabs = settings.visibleTabs()
-    val navTabs = if (wide) Section.entries.filter { it !in settings.hiddenSections } else tabs
+    val compact = windowClass == WindowClass.COMPACT
     val section = Section.fromRoute(route)
+    val navTabs = if (!compact) Section.entries.filter { it !in settings.hiddenSections } else tabs
     val onTab = section != null && section in navTabs
+    // the sidebar shows labels on a wide window unless it was folded away
+    val sidebarLabels = windowClass == WindowClass.EXPANDED && settings.sidebarMode == SidebarMode.FULL
+    val showSidebar = !compact && settings.sidebarMode != SidebarMode.HIDDEN && !chrome.immersive
 
     var sectionsMenu by remember { mutableStateOf(false) }
     val latest by rememberUpdatedState(settings)
@@ -311,185 +367,276 @@ private fun AtlasRootContent(wide: Boolean) {
         }
     }
 
-    CompositionLocalProvider(LocalSnackbar provides snackbar) {
-        Row(Modifier.fillMaxSize()) {
-            if (wide) SideRail(navTabs, section, onSync = navigator::openSync) { navigator.openSection(it, isTab = true) }
-            Scaffold(
-                modifier = Modifier.weight(1f),
-                topBar = {
-                    if (section != null) {
-                        TopAppBar(
-                            title = { Text(if (section == Section.HOME) "Atlas" else section.label) },
-                            navigationIcon = {
-                                if (!onTab) {
-                                    IconButton(onClick = navigator::back) {
-                                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                                    }
-                                }
-                            },
-                            actions = {
-                                // every section that is not a tab stays one tap away from anywhere
-                                val others = Section.entries.filter { it !in navTabs && it !in settings.hiddenSections && it != section }
-                                if (others.isNotEmpty()) {
-                                    Box {
-                                        IconButton(onClick = { sectionsMenu = true }) {
-                                            Icon(Icons.Outlined.Apps, contentDescription = "All sections")
-                                        }
-                                        DropdownMenu(expanded = sectionsMenu, onDismissRequest = { sectionsMenu = false }) {
-                                            others.forEach { other ->
-                                                DropdownMenuItem(
-                                                    text = { Text(other.label) },
-                                                    leadingIcon = { Icon(sectionIcon(other, selected = false), contentDescription = null) },
-                                                    onClick = {
-                                                        sectionsMenu = false
-                                                        navigator.openSection(other, isTab = false)
-                                                    },
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                                if (!wide) {
-                                    IconButton(onClick = navigator::openSync) {
-                                        Icon(Icons.Outlined.Sync, contentDescription = "Sync")
-                                    }
-                                }
-                                IconButton(onClick = navigator::openSearch) {
-                                    Icon(Icons.Outlined.Search, contentDescription = "Search")
-                                }
-                                IconButton(onClick = navigator::openSettings) {
-                                    Icon(Icons.Outlined.Settings, contentDescription = "Settings")
-                                }
-                            },
-                        )
-                    }
-                },
-                bottomBar = {
-                    if (!wide && onTab && tabs.size > 1) {
-                        BottomBar(tabs = tabs, current = section, settings = settings) { navigator.openSection(it, isTab = true) }
-                    }
-                },
-                snackbarHost = { SnackbarHost(snackbar) },
-                // the bars handle system insets, pages bring their own scaffold
-                contentWindowInsets = WindowInsets(0, 0, 0, 0),
-            ) { padding ->
-                NavHost(
-                    navController = nav,
-                    startDestination = startTab.route,
-                    modifier = Modifier
-                        .padding(padding)
-                        .then(if (section != null && (wide || !(onTab && tabs.size > 1))) Modifier.navigationBarsPadding() else Modifier),
-                    enterTransition = { motion.enter(this, pop = false) },
-                    exitTransition = { motion.exit(this, pop = false) },
-                    popEnterTransition = { motion.enter(this, pop = true) },
-                    popExitTransition = { motion.exit(this, pop = true) },
-                ) {
-                    composable(Section.HOME.route) { Page { HomeScreen(navigator) } }
-                    composable(Section.NOTES.route) { Page { NotesScreen(navigator) } }
-                    composable(Section.SHEETS.route) { Page { SheetsScreen(navigator) } }
-                    composable(Section.CALENDAR.route) { Page { CalendarScreen(navigator) } }
-                    composable(Section.TIMETABLE.route) { Page { TimetableScreen(navigator) } }
-                    composable(Section.TASKS.route) { Page { TasksScreen(navigator) } }
-                    composable(Section.COUNTDOWNS.route) { Page { CountdownsScreen(navigator) } }
-                    composable(Section.MONEY.route) { Page { MoneyScreen(navigator) } }
-                    composable(Routes.TAX) { Page { TaxScreen(navigator) } }
-                    composable(Section.TRACK.route) { Page { TrackScreen(navigator) } }
-                    composable(Section.JOURNAL.route) { Page { JournalScreen(navigator) } }
-                    composable(Section.HABITS.route) { Page { HabitsScreen(navigator) } }
-                    composable(Section.INSIGHTS.route) { Page { InsightsScreen(navigator) } }
-                    composable(Section.FOCUS.route) { Page { FocusScreen(navigator) } }
-                    composable(Section.TOOLS.route) { Page { ToolsScreen(navigator) } }
-                    composable(Section.EXPLORER.route) { Page { ExplorerScreen(navigator) } }
+    fun toggleSidebar() {
+        app.updateSettings {
+            it.copy(sidebarMode = when {
+                it.sidebarMode == SidebarMode.HIDDEN -> SidebarMode.FULL
+                windowClass == WindowClass.EXPANDED && it.sidebarMode == SidebarMode.FULL -> SidebarMode.ICONS
+                windowClass == WindowClass.EXPANDED -> SidebarMode.FULL
+                else -> SidebarMode.HIDDEN
+            })
+        }
+    }
 
-                    composable(Routes.NOTE, arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
-                        NoteEditorScreen(entry.long("id"), navigator)
-                    }
-                    composable(Routes.SHEET, arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
-                        SheetEditorScreen(entry.long("id"), navigator)
-                    }
-                    composable(Routes.TRACKER, arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
-                        TrackerDetailScreen(entry.long("id"), navigator)
-                    }
-                    composable(Routes.SETTINGS) { SettingsScreen(navigator) }
-                    composable(Routes.SETTINGS_CATEGORY, arguments = listOf(navArgument("category") { type = NavType.StringType })) { entry ->
-                        SettingsCategoryScreen(entry.string("category").orEmpty(), navigator)
-                    }
-                    composable(Routes.THEMES) { ThemesScreen(navigator) }
-                    composable(Routes.THEME_EDITOR, arguments = listOf(navArgument("id") { type = NavType.StringType })) { entry ->
-                        ThemeEditorScreen(entry.string("id") ?: "new", navigator)
-                    }
-                    composable(Routes.TRASH) { TrashScreen(navigator) }
-                    composable(Routes.SYNC) { SyncScreen(navigator) }
-                    composable(Routes.SEARCH) { SearchScreen(navigator) }
-                    composable(
-                        Routes.EVENT,
-                        arguments = listOf(
-                            navArgument("id") { type = NavType.LongType },
-                            navArgument("day") {
-                                type = NavType.LongType
-                                defaultValue = 0L
-                            },
-                        ),
-                    ) { entry ->
-                        EventEditorScreen(entry.long("id"), entry.long("day"), navigator)
-                    }
-                    composable(Routes.SUBJECTS) { SubjectsScreen(navigator) }
-                    composable(Routes.TERMS) { TermsScreen(navigator) }
-                    composable(Routes.STARTER_PACKS) { StarterPacksScreen(navigator) }
-                    composable(Routes.TOOL, arguments = listOf(navArgument("id") { type = NavType.StringType })) { entry ->
-                        ToolScreen(entry.string("id").orEmpty(), navigator)
-                    }
-                    composable(
-                        Routes.COUNTDOWN,
-                        arguments = listOf(
-                            navArgument("id") { type = NavType.LongType },
-                            navArgument("kind") {
-                                type = NavType.StringType
-                                defaultValue = "EVENT"
-                            },
-                            navArgument("countUp") {
-                                type = NavType.BoolType
-                                defaultValue = false
-                            },
-                            navArgument("day") {
-                                type = NavType.LongType
-                                defaultValue = 0L
-                            },
-                        ),
-                    ) { entry ->
-                        CountdownEditorScreen(
-                            id = entry.long("id"),
-                            kind = entry.string("kind").orEmpty(),
-                            countUp = entry.flag("countUp"),
-                            day = entry.long("day"),
-                            navigator = navigator,
+    // keyboard shortcuts that work anywhere in the window
+    val keys = Modifier.onPreviewKeyEvent { e ->
+        if (e.type != KeyEventType.KeyDown || !e.isCtrlPressed) return@onPreviewKeyEvent false
+        when (e.key) {
+            Key.K -> { shell.palette = true; true }
+            Key.L -> { shell.quickLog = true; true }
+            Key.Spacebar -> { shell.quickAdd = ""; true }
+            Key.Comma -> { navigator.openSettings(); true }
+            Key.B -> { toggleSidebar(); true }
+            Key.F -> {
+                val find = shell.find
+                if (find != null) find() else navigator.openSearch()
+                true
+            }
+            Key.N -> {
+                val make = shell.newItem
+                if (make != null) make() else shell.quickAdd = when (section) {
+                    Section.TASKS -> "task "
+                    Section.NOTES -> "note "
+                    Section.CALENDAR -> "event "
+                    Section.MONEY -> "spent "
+                    Section.TRACK -> "log "
+                    else -> ""
+                }
+                true
+            }
+            else -> false
+        }
+    }
+
+    val backdrop = hasBackdrop()
+    CompositionLocalProvider(
+        LocalSnackbar provides snackbar,
+        LocalShellActions provides shell,
+        LocalChrome provides chrome,
+    ) {
+        MenuLayer(menus) {
+            Box(Modifier.fillMaxSize().then(if (pc) keys else Modifier)) {
+                if (backdrop) Backdrop()
+                Row(Modifier.fillMaxSize()) {
+                    if (showSidebar) {
+                        Sidebar(
+                            current = section,
+                            labels = sidebarLabels,
+                            onOpen = { navigator.openSection(it, isTab = true) },
+                            onSync = navigator::openSync,
+                            onSettings = navigator::openSettings,
+                            onPalette = { shell.palette = true },
+                            onToggle = ::toggleSidebar,
+                            settingsOpen = route?.startsWith("settings") == true,
+                            syncOpen = route == Routes.SYNC,
                         )
+                    }
+                    val scheme = MaterialTheme.colorScheme
+                    MaterialTheme(colorScheme = if (backdrop) scheme.copy(background = Color.Transparent) else scheme) {
+                        Scaffold(
+                            modifier = Modifier.weight(1f),
+                            containerColor = if (backdrop) Color.Transparent else scheme.background,
+                            topBar = {
+                                if (section != null && !chrome.immersive) {
+                                    TopAppBar(
+                                        title = { Text(if (section == Section.HOME) "Atlas" else section.label) },
+                                        colors = if (backdrop) TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent) else TopAppBarDefaults.topAppBarColors(),
+                                        navigationIcon = {
+                                            if (!onTab) {
+                                                IconButton(onClick = navigator::back) {
+                                                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                                                }
+                                            } else if (!compact && settings.sidebarMode == SidebarMode.HIDDEN) {
+                                                IconButton(onClick = ::toggleSidebar) {
+                                                    Icon(Icons.Outlined.Menu, contentDescription = "Show sidebar")
+                                                }
+                                            }
+                                        },
+                                        actions = {
+                                            shell.newItemLabel?.let { label ->
+                                                if (pc) IconButton(onClick = { shell.newItem?.invoke() }, tooltip = "$label   Ctrl+N") {
+                                                    Icon(Icons.Outlined.Add, contentDescription = label)
+                                                }
+                                            }
+                                            // every section that is not a tab stays one tap away from anywhere
+                                            val others = Section.entries.filter { it !in navTabs && it !in settings.hiddenSections && it != section }
+                                            if (others.isNotEmpty()) {
+                                                Box {
+                                                    IconButton(onClick = { sectionsMenu = true }) {
+                                                        Icon(Icons.Outlined.Apps, contentDescription = "All sections")
+                                                    }
+                                                    DropdownMenu(expanded = sectionsMenu, onDismissRequest = { sectionsMenu = false }) {
+                                                        others.forEach { other ->
+                                                            DropdownMenuItem(
+                                                                text = { Text(other.label) },
+                                                                leadingIcon = { Icon(sectionIcon(other, selected = false), contentDescription = null) },
+                                                                onClick = {
+                                                                    sectionsMenu = false
+                                                                    navigator.openSection(other, isTab = false)
+                                                                },
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            if (compact) {
+                                                IconButton(onClick = navigator::openSync) {
+                                                    Icon(Icons.Outlined.Sync, contentDescription = "Sync")
+                                                }
+                                            }
+                                            if (pc) {
+                                                IconButton(onClick = { shell.palette = true }) {
+                                                    Icon(Icons.Outlined.Bolt, contentDescription = "Command palette")
+                                                }
+                                            }
+                                            IconButton(onClick = navigator::openSearch) {
+                                                Icon(Icons.Outlined.Search, contentDescription = "Search")
+                                            }
+                                            if (compact || settings.sidebarMode == SidebarMode.HIDDEN) {
+                                                IconButton(onClick = navigator::openSettings) {
+                                                    Icon(Icons.Outlined.Settings, contentDescription = "Settings")
+                                                }
+                                            }
+                                        },
+                                    )
+                                }
+                            },
+                            bottomBar = {
+                                if (compact && onTab && tabs.size > 1 && !chrome.immersive) {
+                                    BottomBar(tabs = tabs, current = section, settings = settings) { navigator.openSection(it, isTab = true) }
+                                }
+                            },
+                            snackbarHost = { SnackbarHost(snackbar) },
+                            // the bars handle system insets, pages bring their own scaffold
+                            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                        ) { padding ->
+                            NavHost(
+                                navController = nav,
+                                startDestination = startTab.route,
+                                modifier = Modifier
+                                    .padding(padding)
+                                    .then(if (section != null && (!compact || !(onTab && tabs.size > 1))) Modifier.navigationBarsPadding() else Modifier),
+                                enterTransition = { motion.enter(this, pop = false) },
+                                exitTransition = { motion.exit(this, pop = false) },
+                                popEnterTransition = { motion.enter(this, pop = true) },
+                                popExitTransition = { motion.exit(this, pop = true) },
+                            ) {
+                                atlasGraph(navigator)
+                            }
+                        }
                     }
                 }
             }
         }
+        if (shell.palette) CommandPalette(navigator) { shell.palette = false }
+        if (shell.quickLog) QuickLog(navigator) { shell.quickLog = false }
+        shell.quickAdd?.let { text -> QuickAdd(text, navigator) { shell.quickAdd = null } }
     }
 }
 
-// every section down the side, scrolls when the window is short
+// every page Atlas has, also used by the extra windows on the pc
+fun NavGraphBuilder.atlasGraph(navigator: AtlasNavigator) {
+    composable(Section.HOME.route) { Page { HomeScreen(navigator) } }
+    composable(Section.NOTES.route) { Page { NotesScreen(navigator) } }
+    composable(Section.SHEETS.route) { Page { SheetsScreen(navigator) } }
+    composable(Section.CALENDAR.route) { Page { CalendarScreen(navigator) } }
+    composable(Section.TIMETABLE.route) { Page { TimetableScreen(navigator) } }
+    composable(Section.TASKS.route) { Page { TasksScreen(navigator) } }
+    composable(Section.COUNTDOWNS.route) { Page { CountdownsScreen(navigator) } }
+    composable(Section.MONEY.route) { Page { MoneyScreen(navigator) } }
+    composable(Routes.TAX) { Page { TaxScreen(navigator) } }
+    composable(Section.TRACK.route) { Page { TrackScreen(navigator) } }
+    composable(Section.JOURNAL.route) { Page { JournalScreen(navigator) } }
+    composable(Section.HABITS.route) { Page { HabitsScreen(navigator) } }
+    composable(Section.INSIGHTS.route) { Page { InsightsScreen(navigator) } }
+    composable(Section.FOCUS.route) { Page { FocusScreen(navigator) } }
+    composable(Section.TOOLS.route) { Page { ToolsScreen(navigator) } }
+    composable(Section.SCORE.route) { Page { ScoreScreen(navigator) } }
+    composable(Section.EXPLORER.route) { Page { ExplorerScreen(navigator) } }
+
+    composable(Routes.NOTE, arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
+        NoteEditorScreen(entry.long("id"), navigator)
+    }
+    composable(Routes.SHEET, arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
+        SheetEditorScreen(entry.long("id"), navigator)
+    }
+    composable(Routes.TRACKER, arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
+        TrackerDetailScreen(entry.long("id"), navigator)
+    }
+    composable(Routes.SCORE_GAME, arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
+        ScoreGameScreen(entry.long("id"), navigator)
+    }
+    composable(Routes.ARCHIVE) { ArchiveScreen(navigator) }
+    composable(Routes.SETTINGS) { SettingsScreen(navigator) }
+    composable(Routes.SETTINGS_CATEGORY, arguments = listOf(navArgument("category") { type = NavType.StringType })) { entry ->
+        SettingsCategoryScreen(entry.string("category").orEmpty(), navigator)
+    }
+    composable(Routes.THEMES) { ThemesScreen(navigator) }
+    composable(Routes.THEME_EDITOR, arguments = listOf(navArgument("id") { type = NavType.StringType })) { entry ->
+        ThemeEditorScreen(entry.string("id") ?: "new", navigator)
+    }
+    composable(Routes.TRASH) { TrashScreen(navigator) }
+    composable(Routes.SYNC) { SyncScreen(navigator) }
+    composable(Routes.SEARCH) { SearchScreen(navigator) }
+    composable(
+        Routes.EVENT,
+        arguments = listOf(
+            navArgument("id") { type = NavType.LongType },
+            navArgument("day") {
+                type = NavType.LongType
+                defaultValue = 0L
+            },
+        ),
+    ) { entry ->
+        EventEditorScreen(entry.long("id"), entry.long("day"), navigator)
+    }
+    composable(Routes.SUBJECTS) { SubjectsScreen(navigator) }
+    composable(Routes.TERMS) { TermsScreen(navigator) }
+    composable(Routes.STARTER_PACKS) { StarterPacksScreen(navigator) }
+    composable(Routes.TOOL, arguments = listOf(navArgument("id") { type = NavType.StringType })) { entry ->
+        ToolScreen(entry.string("id").orEmpty(), navigator)
+    }
+    composable(
+        Routes.COUNTDOWN,
+        arguments = listOf(
+            navArgument("id") { type = NavType.LongType },
+            navArgument("kind") {
+                type = NavType.StringType
+                defaultValue = "EVENT"
+            },
+            navArgument("countUp") {
+                type = NavType.BoolType
+                defaultValue = false
+            },
+            navArgument("day") {
+                type = NavType.LongType
+                defaultValue = 0L
+            },
+        ),
+    ) { entry ->
+        CountdownEditorScreen(
+            id = entry.long("id"),
+            kind = entry.string("kind").orEmpty(),
+            countUp = entry.flag("countUp"),
+            day = entry.long("day"),
+            navigator = navigator,
+        )
+    }
+}
+
+// a page on its own in a second window on the pc, like a note kept open beside the main window
 @Composable
-private fun SideRail(sections: List<Section>, current: Section?, onSync: () -> Unit, onOpen: (Section) -> Unit) {
-    NavigationRail(
-        header = {
-            FloatingActionButton(onClick = onSync, elevation = FloatingActionButtonDefaults.bottomAppBarFabElevation()) {
-                Icon(Icons.Outlined.Sync, contentDescription = "Sync")
-            }
-        },
-    ) {
-        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            sections.forEach { item ->
-                val selected = item == current
-                NavigationRailItem(
-                    selected = selected,
-                    onClick = { if (!selected) onOpen(item) },
-                    icon = { Icon(sectionIcon(item, selected), contentDescription = item.label) },
-                    label = { Text(item.label, maxLines = 1) },
-                )
+fun DetachedPage(route: String) {
+    val nav = rememberNavController()
+    val navigator = remember(nav) { AtlasNavigator(nav) }
+    val snackbar = remember { SnackbarHostState() }
+    val menus = remember { MenuHost() }
+    CompositionLocalProvider(LocalSnackbar provides snackbar, LocalWindowClass provides WindowClass.MEDIUM) {
+        MenuLayer(menus) {
+            Scaffold(snackbarHost = { SnackbarHost(snackbar) }, contentWindowInsets = WindowInsets(0, 0, 0, 0)) { padding ->
+                NavHost(navController = nav, startDestination = route, modifier = Modifier.padding(padding)) {
+                    atlasGraph(navigator)
+                }
             }
         }
     }

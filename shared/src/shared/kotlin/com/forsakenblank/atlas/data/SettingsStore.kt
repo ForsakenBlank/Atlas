@@ -26,6 +26,78 @@ enum class Transition(val label: String) {
 
 enum class FontChoice(val label: String) { DEFAULT("Default"), SANS("Sans"), SERIF("Serif"), MONO("Monospace"), CURSIVE("Handwritten") }
 
+// fonts that ship inside Atlas, plus the system ones. file is the name under fonts/ without the weight
+enum class AppFont(val label: String, val file: String?) {
+    SYSTEM("System", null),
+    POPPINS("Poppins", "poppins"),
+    INTER("Inter", "inter"),
+    JAKARTA("Plus Jakarta Sans", "plus-jakarta-sans"),
+    MANROPE("Manrope", "manrope"),
+    OUTFIT("Outfit", "outfit"),
+    JETBRAINS("JetBrains Mono", "jetbrains-mono"),
+    SERIF("Serif", null),
+    MONO("Monospace", null),
+    HANDWRITTEN("Handwritten", null),
+}
+
+fun FontChoice.toAppFont(): AppFont = when (this) {
+    FontChoice.DEFAULT, FontChoice.SANS -> AppFont.SYSTEM
+    FontChoice.SERIF -> AppFont.SERIF
+    FontChoice.MONO -> AppFont.MONO
+    FontChoice.CURSIVE -> AppFont.HANDWRITTEN
+}
+
+// how much room there is around things
+enum class UiDensity(val label: String, val spacing: Float) { COMPACT("Compact", 0.75f), NORMAL("Normal", 1f), COMFY("Comfy", 1.25f) }
+
+enum class SidebarMode(val label: String) { FULL("Full, with labels"), ICONS("Icons only"), HIDDEN("Hidden") }
+
+enum class SidebarStyle(val label: String) { SOLID("Solid"), GLASS("Glass"), TRANSPARENT("Transparent") }
+
+enum class BackgroundKind(val label: String) { NONE("None"), MESH("Mesh drift"), AURORA("Aurora"), STARFIELD("Starfield") }
+
+// one card on Home, in the order they show. wide cards take the whole row on a wide window
+@Serializable
+data class HomeCard(val id: String, val hidden: Boolean = false, val wide: Boolean = true)
+
+object HomeCards {
+    const val GREETING = "greeting"
+    const val PINS = "pins"
+    const val NOW_NEXT = "nownext"
+    const val COUNTDOWNS = "countdowns"
+    const val SECTIONS = "sections"
+    const val AGENDA = "agenda"
+    const val NOTES = "notes"
+    const val MONEY = "money"
+    const val SCORE = "score"
+    const val TRACKERS = "trackers"
+
+    val labels = linkedMapOf(
+        GREETING to "Greeting",
+        PINS to "Pinned to Home",
+        NOW_NEXT to "Now and next",
+        COUNTDOWNS to "Countdowns",
+        SECTIONS to "Sections row",
+        AGENDA to "Today's agenda",
+        NOTES to "Pinned notes",
+        MONEY to "Money shortcuts",
+        SCORE to "Score counter",
+        TRACKERS to "Tracker shortcuts",
+    )
+
+    val default: List<HomeCard> = labels.keys.map { HomeCard(it, hidden = it == SCORE) }
+}
+
+// a timer in the timers tool, kept so it carries on after Atlas closes
+@Serializable
+data class NamedTimer(
+    val id: String,
+    val name: String,
+    val seconds: Long,
+    val endsAt: Long? = null, // wall clock millis while running
+    val leftMillis: Long? = null, // while paused
+)
+
 enum class CardStyle(val label: String) { FILLED("Filled"), OUTLINED("Outlined"), ELEVATED("Raised"), GLASS("Glass") }
 
 enum class IconStyle(val label: String, val pkg: String) {
@@ -191,7 +263,42 @@ data class AppSettings(
     val currencySymbol: String = "£",
 
     val onboarded: Boolean = false,
-)
+
+    // 1.1 look
+    val headingFont: AppFont? = null, // null follows the old font setting
+    val bodyFont: AppFont? = null,
+    val density: UiDensity = UiDensity.NORMAL,
+    val sidebarMode: SidebarMode = SidebarMode.FULL,
+    val sidebarStyle: SidebarStyle = SidebarStyle.SOLID,
+    val nativeTitleBar: Boolean = false,
+    val background: BackgroundKind = BackgroundKind.NONE,
+    val backgroundIntensity: Float = 0.5f,
+    val backgroundImage: Boolean = false, // the picture itself is a file next to the database
+    val backgroundBlur: Int = 12,
+    val backgroundDim: Float = 0.35f,
+    val glassStrength: Float = 0.55f,
+    val homeCards: List<HomeCard> = HomeCards.default,
+    // anything pinned to Home, like "note:12", "tracker:4", "sheet:7", "tool:dice" or "game:3"
+    val pins: List<String> = emptyList(),
+    // split pane widths as a share of the window, by page
+    val paneSplits: Map<String, Float> = emptyMap(),
+
+    // 1.1 tools
+    val worldClocks: List<String> = listOf("Europe/London", "America/New_York", "Asia/Tokyo"),
+    val namedTimers: List<NamedTimer> = emptyList(),
+    val lastScoreGame: Long? = null,
+
+    // 1.1 track and notes
+    val trackerReminders: Boolean = true,
+    // on the pc a tracker reminder pops up in the corner in Luminescent's style, with a button to log it
+    val luminescentPopups: Boolean = true,
+    val systemNotifications: Boolean = true,
+    val autoNoteVersions: Boolean = true,
+    val taskView: String = "list", // list, board or planner
+) {
+    val effectiveBodyFont: AppFont get() = bodyFont ?: font.toAppFont()
+    val effectiveHeadingFont: AppFont get() = headingFont ?: bodyFont ?: font.toAppFont()
+}
 
 class SettingsStore(private val dataStore: DataStore<Preferences>) {
 

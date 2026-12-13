@@ -15,10 +15,21 @@ enum class Section(val route: String, val label: String, val blurb: String) {
     INSIGHTS("insights", "Insights", "Your week, month and year in numbers"),
     FOCUS("focus", "Focus", "Pomodoro and deep work timer"),
     TOOLS("tools", "Tools", "Dice, odds and calculators"),
+    SCORE("score", "Score", "Keep score in games"),
     EXPLORER("explorer", "Explorer", "Every item in one folder tree");
 
     companion object {
         val defaultTabs = listOf(NOTES, CALENDAR, HOME, TRACK, EXPLORER)
         fun fromRoute(route: String?): Section? = entries.firstOrNull { it.route == route }
+
+        // how the sidebar groups sections on a wide window
+        val groups: List<Pair<String, List<Section>>> = listOf(
+            "Today" to listOf(HOME, FOCUS),
+            "Write" to listOf(NOTES, JOURNAL, SHEETS, EXPLORER),
+            "Plan" to listOf(CALENDAR, TASKS, TIMETABLE, COUNTDOWNS),
+            "Track" to listOf(TRACK, HABITS, INSIGHTS),
+            "Money" to listOf(MONEY),
+            "Tools" to listOf(TOOLS, SCORE),
+        )
     }
 }

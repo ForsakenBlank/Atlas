@@ -230,6 +230,8 @@ object SyncPlanner {
             Kind.ACCOUNT -> lower(r, "name")
             Kind.ENTRY -> "${parent(Kind.ACCOUNT, r.text("accountId"), depth)}|${r.text("day")}|${r.text("amountPence")}|${r.text("created")}"
             Kind.QUICK -> "${parent(Kind.ACCOUNT, r.text("accountId"), depth)}|${lower(r, "name")}"
+            Kind.BUDGET -> lower(r, "category")
+            Kind.ATTACHMENT -> r.text("name")
             else -> null
         }
     }

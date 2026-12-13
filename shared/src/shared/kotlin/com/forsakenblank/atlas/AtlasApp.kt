@@ -35,7 +35,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 val LocalAtlas = staticCompositionLocalOf<AtlasApp> { error("AtlasApp was not provided") }
 
 // a home screen shortcut, widget button or quick settings tile asking for somewhere in the app
-enum class Launch { NEW_NOTE, TASKS, FOCUS, JOURNAL, HABITS, SYNC }
+enum class Launch { NEW_NOTE, TASKS, FOCUS, JOURNAL, HABITS, SYNC, QUICK_LOG, SCORE, QUICK_ADD, PALETTE }
 
 // one per running app, the phone and the pc each make theirs on start up
 class AtlasApp(
@@ -57,6 +57,9 @@ class AtlasApp(
 
     // wi-fi sync, made on first use so a phone that never syncs never opens a socket
     val sync by lazy { SyncManager(this) }
+
+    // goes up when the background picture is swapped, so it is read again
+    val backgroundVersion = androidx.compose.runtime.mutableIntStateOf(0)
 
     // kept until the app is on screen to act on it, then cleared
     val launches = MutableSharedFlow<Launch>(replay = 1, extraBufferCapacity = 4)

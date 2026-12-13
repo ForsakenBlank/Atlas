@@ -73,6 +73,12 @@ data class Tracker(
     val aggregate: Aggregate? = null, // only used by number trackers, null means sum
     // off keeps its logs off the calendar cells, the full day popup still lists them
     @ColumnInfo(defaultValue = "1") val showOnCalendar: Boolean = true,
+    // null means the goal is for one day, otherwise WEEK or MONTH
+    val goalPeriod: String? = null,
+    // minutes of the day to be reminded at, with commas between them ("480,1230")
+    val reminders: String? = null,
+    // trackers sharing a group name show together on one card
+    val groupName: String? = null,
 )
 
 @Serializable
@@ -147,6 +153,12 @@ data class Task(
     val subjectId: Long? = null, // homework belongs to a timetable subject
     val created: Long = System.currentTimeMillis(),
     @ColumnInfo(defaultValue = "1") val remind: Boolean = true,
+    val parentId: Long? = null, // a subtask points at the task it belongs to
+    @ColumnInfo(defaultValue = "0") val stage: Int = 0, // kanban column while not done: 0 to do, 1 doing
+    val planStart: Int? = null, // minute of the due day it is planned for, from the day planner
+    val planMinutes: Int? = null,
+    // what happened to each date of a repeating task, "epochDay:d" done or "epochDay:s" skipped, commas between
+    val history: String? = null,
 )
 
 @Serializable
@@ -264,4 +276,83 @@ data class DayNote(
     val text: String,
     val updated: Long = System.currentTimeMillis(),
     val mood: Int? = null, // 1 awful to 5 great, set from the journal
+)
+
+// a game in the score counter, players, rules and every change live in the json (see util/Score.kt)
+@Serializable
+@Entity(tableName = "score_games")
+data class ScoreGame(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val json: String,
+    val finished: Boolean = false,
+    val created: Long = System.currentTimeMillis(),
+    val updated: Long = System.currentTimeMillis(),
+)
+
+// a saved copy of a note, made by hand or every so often while typing
+@Serializable
+@Entity(
+    tableName = "note_versions",
+    indices = [Index("itemId")],
+    foreignKeys = [ForeignKey(entity = Item::class, parentColumns = ["id"], childColumns = ["itemId"], onDelete = ForeignKey.CASCADE)],
+)
+data class NoteVersion(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val itemId: Long,
+    val title: String,
+    val text: String,
+    val label: String? = null, // the name given to this save, null shows the time
+    val auto: Boolean = false,
+    val savedAt: Long = System.currentTimeMillis(),
+)
+
+// a picture put in a note, kept in the database so it goes along with backups and sync
+@Serializable
+@Entity(tableName = "attachments", indices = [Index(value = ["name"], unique = true)])
+data class Attachment(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String, // notes point at it as attachment:name
+    val mime: String,
+    val data: String, // base64
+    val created: Long = System.currentTimeMillis(),
+)
+
+// how much a category may spend in a month
+@Serializable
+@Entity(tableName = "money_budgets")
+data class MoneyBudget(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val category: String,
+    val limitPence: Long,
+    val created: Long = System.currentTimeMillis(),
+)
+
+// a bill or subscription that comes round again
+@Serializable
+@Entity(tableName = "money_bills", indices = [Index("accountId")])
+data class MoneyBill(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val amountPence: Long, // positive, it is always money going out
+    val accountId: Long? = null,
+    val category: String? = null,
+    val repeatRule: Repeat = Repeat.MONTHLY,
+    val nextDay: Long, // epoch day it is next due
+    val remind: Boolean = true,
+    val created: Long = System.currentTimeMillis(),
+)
+
+// money being put aside for something
+@Serializable
+@Entity(tableName = "savings_goals", indices = [Index("accountId")])
+data class SavingsGoal(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val targetPence: Long,
+    val savedPence: Long = 0, // used when no account is linked
+    val accountId: Long? = null, // a linked account counts its balance as saved
+    val color: Int? = null,
+    val deadline: Long? = null, // epoch day
+    val created: Long = System.currentTimeMillis(),
 )

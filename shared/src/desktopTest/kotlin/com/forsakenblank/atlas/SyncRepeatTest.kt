@@ -322,34 +322,4 @@ class SyncRepeatTest {
     }
 }
 
-private class RepeatPlatform(override val deviceName: String, override val kind: DeviceKind) : Platform {
-    override val hasWallpaperColours = false
-    override fun elapsedMillis() = System.nanoTime() / 1_000_000
-    override fun vibrate(millis: Long) = Unit
-    override fun share(subject: String?, text: String): String? = null
-    override val reminders = object : ReminderHost {
-        override fun allowed() = true
-        override fun canAsk() = false
-        override fun openSettings() = Unit
-        override fun sendTest() = Unit
-        override suspend fun schedule(planned: List<Reminder>, enabled: Boolean) = Unit
-
-        @Composable
-        override fun rememberPermissionRequest(onResult: (Boolean) -> Unit): () -> Unit = {}
-    }
-
-    @Composable
-    override fun wallpaperColours(dark: Boolean): ColorScheme? = null
-
-    @Composable
-    override fun BackHandler(enabled: Boolean, onBack: () -> Unit) = Unit
-
-    @Composable
-    override fun KeepScreenOn(on: Boolean) = Unit
-
-    @Composable
-    override fun rememberSaveFile(mimeType: String, onPicked: (FileWriter?) -> Unit): (String) -> Unit = {}
-
-    @Composable
-    override fun rememberOpenFile(onPicked: (FileReader?) -> Unit): () -> Unit = {}
-}
+private class RepeatPlatform(override val deviceName: String, override val kind: DeviceKind) : Platform by TestPlatform(deviceName, kind)

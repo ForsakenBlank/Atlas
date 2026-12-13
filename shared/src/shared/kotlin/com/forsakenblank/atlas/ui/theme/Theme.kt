@@ -17,9 +17,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.forsakenblank.atlas.data.AppSettings
-import com.forsakenblank.atlas.data.FontChoice
+import com.forsakenblank.atlas.data.AppFont
 import com.forsakenblank.atlas.data.ThemeMode
+import com.forsakenblank.atlas.platform.bundledFontFamily
 import com.forsakenblank.atlas.platform.platform
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
+import com.forsakenblank.atlas.data.UiDensity
 
 val LocalSettings = compositionLocalOf { AppSettings() }
 
@@ -49,11 +52,20 @@ fun AtlasTheme(settings: AppSettings, content: @Composable () -> Unit) {
         remember(theme, settings.pureBlack) { theme.toColorScheme(settings.pureBlack) }
     }
     val shapes = remember(settings.cornerRadius) { shapesFor(settings.cornerRadius) }
-    val typography = remember(settings.font, settings.boldHeadings) { typographyFor(settings.font, settings.boldHeadings) }
+    val headingFamily = fontFamilyOf(settings.effectiveHeadingFont)
+    val bodyFamily = fontFamilyOf(settings.effectiveBodyFont)
+    val typography = remember(headingFamily, bodyFamily, settings.boldHeadings) { typographyFor(headingFamily, bodyFamily, settings.boldHeadings) }
     val base = LocalDensity.current
-    val density = Density(base.density * settings.uiScale, base.fontScale * settings.fontScale)
+    // density squeezes or loosens spacing and icons, the text is scaled back so it stays the same size
+    val squeeze = settings.density.spacing.let { if (it < 1f) 0.9f else if (it > 1f) 1.08f else 1f }
+    val density = Density(base.density * settings.uiScale * squeeze, base.fontScale * settings.fontScale / squeeze)
+    val touch = if (settings.density == UiDensity.COMPACT && platform().kind == com.forsakenblank.atlas.platform.DeviceKind.PC) 40.dp else 48.dp
 
-    CompositionLocalProvider(LocalDensity provides density, LocalSettings provides settings) {
+    CompositionLocalProvider(
+        LocalDensity provides density,
+        LocalSettings provides settings,
+        LocalMinimumInteractiveComponentSize provides touch,
+    ) {
         MaterialTheme(colorScheme = colors, shapes = shapes, typography = typography, content = content)
     }
 }
@@ -69,17 +81,19 @@ private fun shapesFor(radius: Int): Shapes {
     )
 }
 
-private fun typographyFor(font: FontChoice, boldHeadings: Boolean): Typography {
-    val family = when (font) {
-        FontChoice.DEFAULT -> FontFamily.Default
-        FontChoice.SANS -> FontFamily.SansSerif
-        FontChoice.SERIF -> FontFamily.Serif
-        FontChoice.MONO -> FontFamily.Monospace
-        FontChoice.CURSIVE -> FontFamily.Cursive
-    }
+@Composable
+fun fontFamilyOf(font: AppFont): FontFamily = when (font) {
+    AppFont.SYSTEM -> FontFamily.Default
+    AppFont.SERIF -> FontFamily.Serif
+    AppFont.MONO -> FontFamily.Monospace
+    AppFont.HANDWRITTEN -> FontFamily.Cursive
+    else -> bundledFontFamily(font.file!!)
+}
+
+private fun typographyFor(headingFamily: FontFamily, bodyFamily: FontFamily, boldHeadings: Boolean): Typography {
     val t = Typography()
-    fun body(style: TextStyle) = style.copy(fontFamily = family)
-    fun heading(style: TextStyle) = style.copy(fontFamily = family, fontWeight = if (boldHeadings) FontWeight.Bold else style.fontWeight)
+    fun body(style: TextStyle) = style.copy(fontFamily = bodyFamily)
+    fun heading(style: TextStyle) = style.copy(fontFamily = headingFamily, fontWeight = if (boldHeadings) FontWeight.Bold else style.fontWeight)
     return Typography(
         displayLarge = heading(t.displayLarge),
         displayMedium = heading(t.displayMedium),

@@ -45,8 +45,9 @@ class Converters {
         Event::class, Task::class, Subject::class, TimetableSlot::class, Term::class,
         SheetBody::class, Countdown::class, MoneyAccount::class, MoneyEntry::class, MoneyQuick::class, DayNote::class,
         SyncId::class, SyncPeer::class,
+        ScoreGame::class, NoteVersion::class, Attachment::class, MoneyBudget::class, MoneyBill::class, SavingsGoal::class,
     ],
-    version = 9,
+    version = 10,
     exportSchema = false,
 )
 @TypeConverters(Converters::class)
@@ -63,6 +64,10 @@ abstract class AtlasDatabase : RoomDatabase() {
     abstract fun money(): MoneyDao
     abstract fun dayNotes(): DayNoteDao
     abstract fun sync(): SyncDao
+    abstract fun scores(): ScoreDao
+    abstract fun noteVersions(): NoteVersionDao
+    abstract fun attachments(): AttachmentDao
+    abstract fun plans(): MoneyPlanDao
 
     companion object {
         // version 2 adds the calendar, tasks, timetable and number tracker settings
@@ -171,8 +176,46 @@ abstract class AtlasDatabase : RoomDatabase() {
             ),
         )
 
+        // version 10 adds the score counter, note history, pictures in notes, budgets, bills, savings goals,
+        // subtasks and the task board and planner, and tracker goals per week or month, reminders and groups
+        private val MIGRATION_9_10 = sqlMigration(
+            9, 10,
+            listOf(
+                "ALTER TABLE `trackers` ADD COLUMN `goalPeriod` TEXT",
+                "ALTER TABLE `trackers` ADD COLUMN `reminders` TEXT",
+                "ALTER TABLE `trackers` ADD COLUMN `groupName` TEXT",
+                "ALTER TABLE `tasks` ADD COLUMN `parentId` INTEGER",
+                "ALTER TABLE `tasks` ADD COLUMN `stage` INTEGER NOT NULL DEFAULT 0",
+                "ALTER TABLE `tasks` ADD COLUMN `planStart` INTEGER",
+                "ALTER TABLE `tasks` ADD COLUMN `planMinutes` INTEGER",
+                "ALTER TABLE `tasks` ADD COLUMN `history` TEXT",
+                "CREATE TABLE IF NOT EXISTS `score_games` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                    "`name` TEXT NOT NULL, `json` TEXT NOT NULL, `finished` INTEGER NOT NULL, " +
+                    "`created` INTEGER NOT NULL, `updated` INTEGER NOT NULL)",
+                "CREATE TABLE IF NOT EXISTS `note_versions` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                    "`itemId` INTEGER NOT NULL, `title` TEXT NOT NULL, `text` TEXT NOT NULL, `label` TEXT, " +
+                    "`auto` INTEGER NOT NULL, `savedAt` INTEGER NOT NULL, " +
+                    "FOREIGN KEY(`itemId`) REFERENCES `items`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+                "CREATE INDEX IF NOT EXISTS `index_note_versions_itemId` ON `note_versions` (`itemId`)",
+                "CREATE TABLE IF NOT EXISTS `attachments` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                    "`name` TEXT NOT NULL, `mime` TEXT NOT NULL, `data` TEXT NOT NULL, `created` INTEGER NOT NULL)",
+                "CREATE UNIQUE INDEX IF NOT EXISTS `index_attachments_name` ON `attachments` (`name`)",
+                "CREATE TABLE IF NOT EXISTS `money_budgets` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                    "`category` TEXT NOT NULL, `limitPence` INTEGER NOT NULL, `created` INTEGER NOT NULL)",
+                "CREATE TABLE IF NOT EXISTS `money_bills` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                    "`name` TEXT NOT NULL, `amountPence` INTEGER NOT NULL, `accountId` INTEGER, `category` TEXT, " +
+                    "`repeatRule` TEXT NOT NULL, `nextDay` INTEGER NOT NULL, `remind` INTEGER NOT NULL, `created` INTEGER NOT NULL)",
+                "CREATE INDEX IF NOT EXISTS `index_money_bills_accountId` ON `money_bills` (`accountId`)",
+                "CREATE TABLE IF NOT EXISTS `savings_goals` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                    "`name` TEXT NOT NULL, `targetPence` INTEGER NOT NULL, `savedPence` INTEGER NOT NULL, " +
+                    "`accountId` INTEGER, `color` INTEGER, `deadline` INTEGER, `created` INTEGER NOT NULL)",
+                "CREATE INDEX IF NOT EXISTS `index_savings_goals_accountId` ON `savings_goals` (`accountId`)",
+            ),
+        )
+
         val MIGRATIONS: Array<Migration> = arrayOf(
             MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9,
+            MIGRATION_9_10,
         )
     }
 }

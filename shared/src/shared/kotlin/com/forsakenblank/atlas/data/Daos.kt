@@ -92,6 +92,15 @@ interface ItemDao {
     @Query("SELECT * FROM items")
     suspend fun all(): List<Item>
 
+    @Query("SELECT * FROM items WHERE archived = 1 AND deletedAt IS NULL ORDER BY updated DESC")
+    fun archived(): Flow<List<Item>>
+
+    @Query("UPDATE items SET archived = :archived, updated = :now WHERE id IN (:ids)")
+    suspend fun setArchived(ids: Collection<Long>, archived: Boolean, now: Long)
+
+    @Query("UPDATE items SET sortOrder = :order WHERE id = :id")
+    suspend fun setOrder(id: Long, order: Int)
+
     @Query("SELECT COUNT(*) FROM items")
     suspend fun count(): Int
 
@@ -303,6 +312,9 @@ interface TaskDao {
 
     @Query("DELETE FROM tasks WHERE id = :id")
     suspend fun delete(id: Long)
+
+    @Query("DELETE FROM tasks WHERE parentId = :id")
+    suspend fun deleteChildren(id: Long)
 
     @Query("DELETE FROM tasks WHERE done = 1")
     suspend fun clearDone()

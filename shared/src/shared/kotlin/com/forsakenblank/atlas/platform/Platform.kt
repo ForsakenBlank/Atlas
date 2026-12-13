@@ -49,7 +49,31 @@ interface Platform {
 
     @Composable
     fun rememberOpenFile(onPicked: (FileReader?) -> Unit): () -> Unit
+
+    // a picked file's bytes and name, for pictures and bank exports. extensions like "png", "csv"
+    @Composable
+    fun rememberOpenBytes(extensions: List<String>, onPicked: (ByteArray?, String?) -> Unit): () -> Unit
+
+    // where Atlas keeps files of its own next to the database, like the background picture
+    val appDir: java.io.File
+
+    // the pc can show a page in a window of its own, like a note beside the main window
+    val canOpenWindows: Boolean get() = false
+
+    fun openWindow(route: String, title: String) = Unit
+
+    // a small popup in the corner of the screen in Luminescent's style, pc only
+    fun showPopup(popup: CornerPopup) = Unit
 }
+
+// a corner popup with up to two buttons, used for tracker reminders on the pc
+class CornerPopup(
+    val title: String,
+    val body: String,
+    val action: String? = null,
+    val onAction: (() -> Unit)? = null,
+    val color: Int? = null,
+)
 
 interface ReminderHost {
     // false while the system is blocking notifications for atlas

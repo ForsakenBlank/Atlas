@@ -33,7 +33,9 @@ fun ToolsScreen(navigator: AtlasNavigator) {
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         items(Tool.entries, key = { it.id }) { tool ->
-            ToolCard(tool = tool, onClick = { navigator.openTool(tool.id) })
+            ToolCard(tool = tool, onClick = {
+                if (tool == Tool.SCORE) navigator.openSection(com.forsakenblank.atlas.data.Section.SCORE, isTab = false) else navigator.openTool(tool.id)
+            })
         }
     }
 }

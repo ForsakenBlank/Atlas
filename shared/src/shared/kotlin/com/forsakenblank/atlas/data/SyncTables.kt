@@ -76,6 +76,12 @@ interface SyncDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun entry(entry: MoneyEntry): Long
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun quick(quick: MoneyQuick): Long
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun dayNote(note: DayNote)
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun game(game: ScoreGame): Long
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun version(version: NoteVersion): Long
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun attachment(attachment: Attachment): Long
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun budget(budget: MoneyBudget): Long
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun bill(bill: MoneyBill): Long
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun goal(goal: SavingsGoal): Long
 
     // a uid names one row: a row that held it before, or another uid for this row, makes way
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putIds(ids: List<SyncId>)
@@ -105,4 +111,10 @@ interface SyncDao {
     @Query("DELETE FROM money_entries WHERE id = :id") suspend fun deleteEntry(id: Long)
     @Query("DELETE FROM money_quick WHERE id = :id") suspend fun deleteQuick(id: Long)
     @Query("DELETE FROM day_notes WHERE day = :day") suspend fun deleteDayNote(day: Long)
+    @Query("DELETE FROM score_games WHERE id = :id") suspend fun deleteGame(id: Long)
+    @Query("DELETE FROM note_versions WHERE id = :id") suspend fun deleteVersion(id: Long)
+    @Query("DELETE FROM attachments WHERE id = :id") suspend fun deleteAttachment(id: Long)
+    @Query("DELETE FROM money_budgets WHERE id = :id") suspend fun deleteBudget(id: Long)
+    @Query("DELETE FROM money_bills WHERE id = :id") suspend fun deleteBill(id: Long)
+    @Query("DELETE FROM savings_goals WHERE id = :id") suspend fun deleteGoal(id: Long)
 }

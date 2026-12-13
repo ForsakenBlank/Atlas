@@ -1,6 +1,12 @@
 package com.forsakenblank.atlas.ui.common
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -32,13 +38,11 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -92,45 +96,64 @@ fun rememberHaptic(): () -> Unit {
     return remember(haptics, enabled) { { if (enabled) haptics.performHapticFeedback(HapticFeedbackType.LongPress) } }
 }
 
-// card that follows the card style setting (filled, outlined or raised)
-@OptIn(ExperimentalFoundationApi::class)
+// card that follows the card style setting (filled, outlined, raised or glass). anything you can click lifts a
+// little and tints on hover, sinks when pressed, and with a menu opens it on right click or long press
 @Composable
 fun AtlasCard(
     modifier: Modifier = Modifier,
     color: Color? = null,
     onClick: (() -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
+    menu: (() -> Menu)? = null,
+    selected: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val style = LocalSettings.current.cardStyle
+    val settings = LocalSettings.current
+    val style = settings.cardStyle
     val shape = CardDefaults.shape
-    val clicks = if (onClick != null || onLongClick != null) {
-        Modifier.clip(shape).combinedClickable(onClick = onClick ?: {}, onLongClick = onLongClick)
+    val source = remember { MutableInteractionSource() }
+    val clickable = onClick != null || onLongClick != null || menu != null
+    val hovered by source.collectIsHoveredAsState()
+    val lift by animateDpAsState(if (hovered && clickable && !settings.reduceMotion) (-2).dp else 0.dp, label = "lift")
+    val clicks = if (clickable) {
+        Modifier.clip(shape).atlasClickable(onClick = onClick ?: {}, onLongClick = onLongClick, menu = menu, interactionSource = source)
     } else {
         Modifier
     }
-    val container = color ?: MaterialTheme.colorScheme.surfaceContainer
+    val tint = MaterialTheme.colorScheme.primary
+    val base = color ?: MaterialTheme.colorScheme.surfaceContainer
+    val container = when {
+        selected -> lerp(base, tint, 0.22f)
+        hovered && clickable -> lerp(base, tint, 0.06f)
+        else -> base
+    }
+    val selectedBorder = if (selected) BorderStroke(2.dp, tint) else null
+    val outer = modifier.offset { IntOffset(0, lift.roundToPx()) }
     when (style) {
         CardStyle.FILLED -> Card(
-            modifier = modifier.then(clicks),
+            modifier = outer.then(clicks),
             colors = CardDefaults.cardColors(containerColor = container),
+            border = selectedBorder,
+            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp, hoveredElevation = if (clickable) 3.dp else 0.dp),
             content = content,
         )
         CardStyle.OUTLINED -> OutlinedCard(
-            modifier = modifier.then(clicks),
-            colors = CardDefaults.outlinedCardColors(containerColor = color ?: MaterialTheme.colorScheme.surface),
+            modifier = outer.then(clicks),
+            colors = CardDefaults.outlinedCardColors(containerColor = if (color == null && !selected && !hovered) MaterialTheme.colorScheme.surface else container),
+            border = selectedBorder ?: CardDefaults.outlinedCardBorder(),
             content = content,
         )
         CardStyle.ELEVATED -> ElevatedCard(
-            modifier = modifier.then(clicks),
+            modifier = outer.then(clicks),
             colors = CardDefaults.elevatedCardColors(containerColor = container),
+            elevation = CardDefaults.elevatedCardElevation(hoveredElevation = if (clickable) 6.dp else 1.dp),
             content = content,
         )
-        // see-through like Caelestia's panels, with a thin light edge
+        // see-through like Caelestia's panels, with a thin light edge. the strength setting decides how see-through
         CardStyle.GLASS -> OutlinedCard(
-            modifier = modifier.then(clicks),
-            colors = CardDefaults.outlinedCardColors(containerColor = container.copy(alpha = 0.55f)),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f)),
+            modifier = outer.then(clicks),
+            colors = CardDefaults.outlinedCardColors(containerColor = container.copy(alpha = (0.9f - settings.glassStrength * 0.7f).coerceIn(0.15f, 0.95f))),
+            border = selectedBorder ?: BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = if (hovered && clickable) 0.22f else 0.10f)),
             content = content,
         )
     }
