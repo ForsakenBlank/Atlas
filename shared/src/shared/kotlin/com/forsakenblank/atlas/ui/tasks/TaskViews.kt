@@ -166,18 +166,6 @@ fun TaskBoard(
                                                 overflow = TextOverflow.Ellipsis,
                                                 textDecoration = if (task.done) TextDecoration.LineThrough else null,
                                             )
-                                        }
-                                        Row(Modifier.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                            val due = task.due?.toLocalDate()
-                                            Text(
-                                                listOfNotNull(
-                                                    due?.let { dueDayLabel(it) },
-                                                    if (steps.isNotEmpty()) "${steps.count { it.done }}/${steps.size} steps" else null,
-                                                ).joinToString(" · "),
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.weight(1f),
-                                            )
                                             if (index == 1) {
                                                 IconButton(onClick = { onStage(task, 0) }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back to To do") }
                                                 IconButton(onClick = { onToggle(task, true) }) { Icon(Icons.AutoMirrored.Outlined.ArrowForward, contentDescription = "Move to Done") }
@@ -185,6 +173,18 @@ fun TaskBoard(
                                             if (index == 0) {
                                                 IconButton(onClick = { onStage(task, 1) }) { Icon(Icons.AutoMirrored.Outlined.ArrowForward, contentDescription = "Move to Doing") }
                                             }
+                                        }
+                                        val details = listOfNotNull(
+                                            task.due?.toLocalDate()?.let { dueDayLabel(it) },
+                                            if (steps.isNotEmpty()) "${steps.count { it.done }}/${steps.size} steps" else null,
+                                        ).joinToString(" · ")
+                                        if (details.isNotEmpty()) {
+                                            Text(
+                                                details,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.padding(start = 48.dp, bottom = 6.dp),
+                                            )
                                         }
                                     }
                                 }

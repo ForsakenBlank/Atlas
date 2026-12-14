@@ -46,6 +46,7 @@ import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Home
@@ -348,6 +349,12 @@ fun ExplorerScreen(navigator: AtlasNavigator) {
                         },
                         leadingContent = { Icon(Icons.Outlined.Delete, contentDescription = null) },
                         modifier = Modifier.clickable { navigator.openTrash() },
+                    )
+                    ListItem(
+                        headlineContent = { Text("Archive") },
+                        supportingContent = { Text("Notes and trackers put away, with everything still in them") },
+                        leadingContent = { Icon(Icons.Outlined.Archive, contentDescription = null) },
+                        modifier = Modifier.clickable { navigator.openArchive() },
                     )
                 }
             }

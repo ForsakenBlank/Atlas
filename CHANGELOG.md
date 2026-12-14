@@ -1,5 +1,83 @@
 # Changelog
 
+## 1.1.0
+
+**Update both the phone and the PC.** Score games, note history, pictures, budgets, bills and savings goals all sync,
+and an older Atlas on the other device can't read them.
+
+### Score counter
+* **A new tool for keeping score**: make a game with 2 to 20 players, each with a name, colour and an emoji or initial.
+  Big + and - buttons, your own step buttons like +5 and +10, and a box to type any amount. Undo and redo everything.
+* **Rules**: first to a target score with a win screen, lowest score wins (golf, Hearts), a round limit, no negative
+  scores, and round mode where everyone's points go in and then you press End round.
+* **Leaderboard or seat order**, a crown for the leader, last place picked out, a chart of every round and stats for
+  each player across all games. Games are saved: carry on later, rename, duplicate, reset or play a rematch.
+* **Full screen** with huge numbers that keeps the screen awake, grid, list or two big halves for two players.
+* On the PC: right click a player, keys 1 to 9 pick a player, + and - change the score, Ctrl+Z undoes, F goes full screen.
+
+### PC
+* **New sidebar**: grouped into Today, Write, Plan, Track, Money and Tools, with the logo at the top and Sync at the
+  bottom. Full with labels, icons only, or hidden (Ctrl+B). Drag its edge to make it wider.
+* **Fits half a monitor**: phone, icon rail and labelled sidebar layouts for small, medium and wide windows.
+* **Atlas's own title bar** that matches the theme. Settings, Appearance, Use the system title bar switches back to
+  your desktop's frame (good for Hyprland).
+* **Ctrl+K** jumps to any section, item or action. **Ctrl+L** logs a tracker from anywhere, **Ctrl+Space** adds
+  anything by typing ("task buy milk friday"), **Ctrl+N** makes something new, **Ctrl+F** searches, **Ctrl+,** opens
+  Settings.
+* **Right click menus** on trackers, notes, tasks, calendar days and events, Explorer items and folders, countdowns,
+  money records, timetable lessons, journal days and score players. Ctrl click and Shift click select several, Delete
+  takes away what is selected, with Undo.
+* **Hover and press feel** on buttons and cards, tooltips with shortcuts on icon buttons, and the hand pointer.
+* **Drag a task or event** to another day in the calendar's week view. Drag trackers into a new order with Reorder on Track.
+* **Notes in their own window** from a note's menu.
+* **Tracker reminders pop up in the corner** in Luminescent's style with a Log button, and can show as desktop
+  notifications too.
+
+### Look
+* **Fonts that come with Atlas**: Poppins, Inter, Plus Jakarta Sans, Manrope, Outfit and JetBrains Mono, with a
+  separate heading and body font.
+* **Density** (compact, normal, comfy), a live preview for corner roundness and a glass strength slider.
+* **Moving backgrounds** (mesh drift, aurora, starfield) with a strength slider, or a background picture with blur and dim.
+* **Theme from a picture**: pick a photo and Atlas makes a light and a dark theme from its colours.
+* **Home layout**: drag Home's cards into any order, hide them, and make them half width on wide windows. Pin notes,
+  sheets, tools and score games to Home from their menus.
+
+### Track
+* **Goals per week or month**, like the gym 3 times a week.
+* **Groups**: trackers with the same group show together on one card with the group's progress.
+* **Reminders at set times** for each tracker, skipped once the day's goal is met on the PC.
+* **Year heatmap** on every tracker, darker the more you logged. Tap a day to see it.
+* On the phone, swipe a tracker to the right to log it, and the popup after logging has View tracker.
+
+### Notes
+* **[[Links]] between notes**: tap one to open it, or make the note if it does not exist yet. Each note lists the notes
+  that link to it.
+* **Pictures in notes**, kept in Atlas so they go with backups and sync.
+* **Version history**: save a named version by hand, or let Atlas keep the last 30 as you type. Restore any of them.
+
+### Tasks and calendar
+* **Steps inside a task**, ticked off on their own.
+* **Board view** with To do, Doing and Done, and a **day planner** to drag tasks into time slots.
+* **Repeating tasks** show what happened each time, and can skip a date.
+
+### Money
+* A new **Plan** tab: **budgets** per category with a bar for this month, **bills and subscriptions** with a reminder
+  on the day and a Pay button, **savings goals** that count an account's balance or what you type in, and **CSV import**
+  from a bank export (rows already in Atlas are left out).
+
+### Tools
+* **Timers** (several named ones at once), **World clock**, **Team picker**, **Wheel spinner**, **Tournament**
+  brackets and **Best value** to compare packs by price per gram, litre or item.
+
+### Phone
+* Every three dot and long press menu opens as a sheet from the bottom with the item at the top.
+* **New home screen widgets**: the current score game, today's trackers and what's coming up. A **Quick log** tile in
+  quick settings.
+* The journal list loads more as you scroll.
+
+### Also
+* **Archive** notes and trackers instead of deleting them, they live in Explorer, Archive.
+
 ## 1.0.7
 
 **Update both the phone and the PC.**

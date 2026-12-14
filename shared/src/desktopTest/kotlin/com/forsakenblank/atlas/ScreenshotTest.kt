@@ -57,12 +57,14 @@ class ScreenshotTest {
             "track" to { app -> app.updateSettings { it.copy(startSection = Section.TRACK) } },
             "tools" to { app -> app.updateSettings { it.copy(startSection = Section.TOOLS) } },
             "notes" to { app -> app.updateSettings { it.copy(startSection = Section.NOTES, cardStyle = CardStyle.GLASS) } },
+            "board" to { app -> app.updateSettings { it.copy(startSection = Section.TASKS, taskView = "board", tabs = listOf(Section.HOME, Section.TASKS, Section.MONEY, Section.TRACK)) } },
+            "money" to { app -> app.updateSettings { it.copy(startSection = Section.MONEY, tabs = listOf(Section.HOME, Section.TASKS, Section.MONEY, Section.TRACK)) } },
         )
         for ((name, setUp) in shots) {
             for ((w, h) in widths) {
                 val app = sampleApp()
                 setUp(app)
-                Thread.sleep(300)
+                Thread.sleep(800)
                 draw(app, w, h, File(folder, "$name-$w.png"))
                 app.database.close()
             }
@@ -98,7 +100,7 @@ class ScreenshotTest {
     private fun draw(app: AtlasApp, width: Int, height: Int, file: File) {
         val owner = onMain { Owner() }
         val scene = onMain {
-            ImageComposeScene(width, height, Density(1f)) {
+            ImageComposeScene(width, height, Density(1f), coroutineContext = Dispatchers.Main) {
                 CompositionLocalProvider(LocalLifecycleOwner provides owner, LocalViewModelStoreOwner provides owner) {
                     AtlasContent(app)
                 }
