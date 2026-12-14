@@ -90,7 +90,8 @@ class AtlasApp(
             val tasks = repository.tasks().first()
             val countdowns = repository.countdowns().first()
             val trackers = repository.trackers().first()
-            val planned = planReminders(System.currentTimeMillis(), zone, settings, events, tasks, countdowns, trackers)
+            val bills = repository.bills().first()
+            val planned = planReminders(System.currentTimeMillis(), zone, settings, events, tasks, countdowns, trackers, bills)
             platform.reminders.schedule(planned, settings.remindersOn)
         }
     }
@@ -104,8 +105,8 @@ class AtlasApp(
                 repository.eventsBetween(0, Long.MAX_VALUE),
                 repository.tasks(),
                 repository.countdowns(),
-                repository.trackers().map { list -> list.map { it.item.id to it.tracker.reminders } },
-            ) { settings, events, tasks, countdowns, trackerTimes -> listOf(settings, events, tasks, countdowns, trackerTimes) }
+                combine(repository.trackers().map { list -> list.map { it.item.id to it.tracker.reminders } }, repository.bills()) { t, b -> t to b },
+            ) { settings, events, tasks, countdowns, more -> listOf(settings, events, tasks, countdowns, more) }
                 .distinctUntilChanged()
                 .debounce(1_000)
                 .collect { runCatching { rescheduleReminders() } }

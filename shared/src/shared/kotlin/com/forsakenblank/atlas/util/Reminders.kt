@@ -58,6 +58,7 @@ fun planReminders(
     tasks: List<Task>,
     countdowns: List<Countdown>,
     trackers: List<com.forsakenblank.atlas.data.TrackerWithItem> = emptyList(),
+    bills: List<com.forsakenblank.atlas.data.MoneyBill> = emptyList(),
 ): List<Reminder> {
     if (!settings.remindersOn) return emptyList()
     val end = Instant.ofEpochMilli(now).atZone(zone).plusDays(REMINDER_DAYS.toLong()).toInstant().toEpochMilli()
@@ -127,6 +128,14 @@ fun planReminders(
                 }
             }
         }
+    }
+
+    for (bill in bills) {
+        if (!bill.remind) continue
+        val day = LocalDate.ofEpochDay(bill.nextDay)
+        if (day < today || day > lastDay) continue
+        val amount = "£" + java.math.BigDecimal.valueOf(bill.amountPence, 2).toPlainString()
+        found += Reminder("bill-${bill.id}-$day", morningOf(day), bill.name, "$amount due today")
     }
 
     if (settings.trackerReminders) {

@@ -182,7 +182,7 @@ fun MoneyScreen(navigator: AtlasNavigator) {
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
             TabRow(selectedTabIndex = tab) {
-                listOf("Overview", "Activity", "Charts").forEachIndexed { i, title ->
+                listOf("Overview", "Activity", "Charts", "Plan").forEachIndexed { i, title ->
                     Tab(selected = tab == i, onClick = { tab = i }, text = { Text(title) })
                 }
             }
@@ -220,7 +220,8 @@ fun MoneyScreen(navigator: AtlasNavigator) {
                         }
                     },
                 )
-                else -> MoneyCharts(accounts, entries)
+                2 -> MoneyCharts(accounts, entries)
+                else -> MoneyPlan(accounts, balances, entries)
             }
         }
         if (accounts.isNotEmpty()) {
