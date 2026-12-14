@@ -1,5 +1,17 @@
 package com.forsakenblank.atlas.ui.notes
 
+import androidx.compose.foundation.layout.height
+
+import kotlinx.coroutines.flow.first
+
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
+
+import androidx.compose.material.icons.outlined.History
+
+import androidx.compose.material.icons.outlined.Bookmark
+
+import androidx.compose.material.icons.outlined.Image
+
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Box
@@ -94,6 +106,7 @@ class NoteEditorViewModel(
     private val id: Long,
     private val repo: AtlasRepository,
     private val appScope: CoroutineScope,
+    private val autoVersions: () -> Boolean = { true },
 ) : ViewModel() {
 
     val item = repo.observeItem(id).stateIn(viewModelScope, SharingStarted.Eagerly, null)
@@ -109,12 +122,18 @@ class NoteEditorViewModel(
 
     private var dirty = false
     private var saveJob: Job? = null
+    // automatic versions: the text as it was opened, then one every couple of minutes of typing
+    private var lastVersionAt = 0L
+    private var openedTitle = ""
+    private var openedText = ""
 
     init {
         viewModelScope.launch {
             title = repo.item(id)?.name.orEmpty()
             text = repo.noteText(id)
             markdown = repo.noteIsMarkdown(id)
+            openedTitle = title
+            openedText = text
             loaded = true
         }
     }
@@ -135,6 +154,32 @@ class NoteEditorViewModel(
         saveJob?.cancel()
         saveJob = viewModelScope.launch {
             delay(500)
+            repo.saveNote(id, title, text)
+            dirty = false
+            if (autoVersions()) {
+                val now = System.currentTimeMillis()
+                if (lastVersionAt == 0L) {
+                    if (openedText.isNotBlank()) repo.saveNoteVersion(id, openedTitle, openedText, auto = true)
+                    lastVersionAt = now
+                } else if (now - lastVersionAt > 2 * 60_000L) {
+                    repo.saveNoteVersion(id, title, text, auto = true)
+                    lastVersionAt = now
+                }
+            }
+        }
+    }
+
+    fun saveVersion(label: String?) {
+        viewModelScope.launch { repo.saveNoteVersion(id, title, text, label = label, auto = false) }
+    }
+
+    // the text as it is now is kept as a version first, so a restore can be undone
+    fun restore(version: com.forsakenblank.atlas.data.NoteVersion) {
+        saveJob?.cancel()
+        viewModelScope.launch {
+            repo.saveNoteVersion(id, title, text, label = null, auto = true)
+            title = version.title
+            text = version.text
             repo.saveNote(id, title, text)
             dirty = false
         }
@@ -178,8 +223,10 @@ class NoteEditorViewModel(
         val finalTitle = title
         val finalText = text
         val wasLoaded = loaded
+        val keepVersion = pending && autoVersions() && lastVersionAt != 0L
         appScope.launch {
             if (pending) repo.saveNote(id, finalTitle, finalText)
+            if (keepVersion && finalText.isNotBlank()) repo.saveNoteVersion(id, finalTitle, finalText, auto = true)
             // a note left completely empty is not worth keeping
             val current = repo.item(id)
             if (wasLoaded && current != null && current.deletedAt == null && finalTitle.isBlank() && finalText.isBlank()) {
@@ -192,7 +239,7 @@ class NoteEditorViewModel(
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun NoteEditorScreen(id: Long, navigator: AtlasNavigator) {
-    val vm = atlasViewModel { NoteEditorViewModel(id, it.repository, it.appScope) }
+    val vm = atlasViewModel { app -> NoteEditorViewModel(id, app.repository, app.appScope) { app.settings.value?.autoNoteVersions ?: true } }
     val settings = LocalSettings.current
     val app = atlasApp()
     val bodyStyle = MaterialTheme.typography.bodyLarge.let {
@@ -237,6 +284,31 @@ fun NoteEditorScreen(id: Long, navigator: AtlasNavigator) {
     val snackbar = LocalSnackbar.current
     val scope = rememberCoroutineScope()
     val tags = remember(vm.text) { AtlasRepository.findTags(vm.text) }
+    var showVersions by remember { mutableStateOf(false) }
+    var namingVersion by remember { mutableStateOf(false) }
+    val pictures = remember(vm.text) { com.forsakenblank.atlas.util.attachmentNames(vm.text) }
+    fun insertAtCursor(snippet: String) {
+        val at = maxOf(field.selection.start, field.selection.end).coerceIn(0, field.text.length)
+        apply(insertBlock(field.text, at, snippet))
+    }
+    val pickPicture = platform.rememberOpenBytes(listOf("png", "jpg", "jpeg", "webp", "gif")) { bytes, fileName ->
+        if (bytes == null) return@rememberOpenBytes
+        scope.launch {
+            if (com.forsakenblank.atlas.platform.decodeImage(bytes) == null) {
+                snackbar.showSnackbar("That file is not a picture Atlas can open")
+                return@launch
+            }
+            val name = app.repository.addAttachment(mimeFor(fileName), java.util.Base64.getEncoder().encodeToString(bytes))
+            insertAtCursor("![${fileName?.substringBeforeLast('.').orEmpty()}](attachment:$name)")
+        }
+    }
+    fun openLinked(name: String) {
+        scope.launch {
+            val existing = app.repository.notes().first().firstOrNull { it.item.name.equals(name, ignoreCase = true) && it.item.id != id }
+            val target = existing?.item?.id ?: app.repository.createNote(null, name, settings.newNotesMarkdown)
+            navigator.openNote(target)
+        }
+    }
     val words = remember(vm.text) { vm.text.split(Regex("\\s+")).count { it.isNotBlank() } }
 
     Scaffold(
@@ -306,6 +378,40 @@ fun NoteEditorScreen(id: Long, navigator: AtlasNavigator) {
                                 pickingColor = true
                             },
                         )
+                        DropdownMenuItem(
+                            text = { Text("Add a picture") },
+                            leadingIcon = { Icon(Icons.Outlined.Image, contentDescription = null) },
+                            onClick = {
+                                menuOpen = false
+                                pickPicture()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Save a version") },
+                            leadingIcon = { Icon(Icons.Outlined.Bookmark, contentDescription = null) },
+                            onClick = {
+                                menuOpen = false
+                                namingVersion = true
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Version history") },
+                            leadingIcon = { Icon(Icons.Outlined.History, contentDescription = null) },
+                            onClick = {
+                                menuOpen = false
+                                showVersions = true
+                            },
+                        )
+                        if (platform.canOpenWindows) {
+                            DropdownMenuItem(
+                                text = { Text("Open in its own window") },
+                                leadingIcon = { Icon(Icons.AutoMirrored.Outlined.OpenInNew, contentDescription = null) },
+                                onClick = {
+                                    menuOpen = false
+                                    platform.openWindow("note/$id", vm.title.ifBlank { "Note" })
+                                },
+                            )
+                        }
                         DropdownMenuItem(
                             text = { Text("Share") },
                             leadingIcon = { Icon(Icons.Outlined.Share, contentDescription = null) },
@@ -380,6 +486,8 @@ fun NoteEditorScreen(id: Long, navigator: AtlasNavigator) {
                             "</>" to { apply(wrapSelection(field.text, start, end, "`")) },
                             "Code" to { apply(wrapSelection(field.text, start, end, "```\n", "\n```")) },
                             "Link" to { apply(wrapSelection(field.text, start, end, "[", "](https://)")) },
+                            "[[Note]]" to { apply(wrapSelection(field.text, start, end, "[[", "]]")) },
+                            "Picture" to { pickPicture() },
                             "Line" to { apply(insertBlock(field.text, end, "---")) },
                             "Table" to { apply(insertBlock(field.text, end, "| Column | Column |\n| --- | --- |\n|  |  |")) },
                         ).forEach { (label, action) ->
@@ -393,6 +501,7 @@ fun NoteEditorScreen(id: Long, navigator: AtlasNavigator) {
                         style = bodyStyle.copy(color = colors.onSurface),
                         onToggleTask = { line -> vm.onTextChange(toggleTaskLine(vm.text, line)) },
                         modifier = Modifier.fillMaxWidth().padding(16.dp),
+                        onNoteLink = ::openLinked,
                     )
                 } else {
                     TextField(
@@ -406,6 +515,13 @@ fun NoteEditorScreen(id: Long, navigator: AtlasNavigator) {
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
+                // plain notes and the markdown editor show their pictures under the text
+                if (pictures.isNotEmpty() && !(vm.markdown && preview)) {
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        pictures.forEach { name -> NotePicture("attachment:$name", "", Modifier.height(140.dp)) }
+                    }
+                }
+                NoteLinksBlock(vm.title, vm.text, id, onOpen = { navigator.openNote(it) }, onCreate = ::openLinked)
                 if (tags.isNotEmpty()) {
                     FlowRow(
                         modifier = Modifier.padding(horizontal = 16.dp),
@@ -447,6 +563,21 @@ fun NoteEditorScreen(id: Long, navigator: AtlasNavigator) {
                 }
             },
         )
+    }
+
+    if (showVersions) {
+        VersionsDialog(id, onDismiss = { showVersions = false }) { version ->
+            showVersions = false
+            vm.restore(version)
+            scope.launch { snackbar.showSnackbar("Restored ${version.name()}. The text before is kept as a version too.") }
+        }
+    }
+    if (namingVersion) {
+        NameVersionDialog(initial = "", title = "Save a version", onDismiss = { namingVersion = false }) { name ->
+            namingVersion = false
+            vm.saveVersion(name.ifBlank { null })
+            scope.launch { snackbar.showSnackbar("Version saved") }
+        }
     }
 
     if (pickingColor) {

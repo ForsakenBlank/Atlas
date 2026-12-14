@@ -10,7 +10,22 @@ sealed interface MdBlock {
     data class Code(val text: String) : MdBlock
     data object Rule : MdBlock
     data class Table(val header: List<String>, val rows: List<List<String>>) : MdBlock
+    data class Image(val alt: String, val src: String) : MdBlock
 }
+
+private val imageLine = Regex("""^\s*!\[([^\]]*)]\(([^)\s]+)\)\s*$""")
+private val noteLink = Regex("""\[\[([^\[\]\n]+)]]""")
+
+// the names inside [[ ]] in a note, in the order they come
+fun noteLinks(text: String): List<String> = noteLink.findAll(text).map { it.groupValues[1].trim() }.filter { it.isNotEmpty() }.distinctBy { it.lowercase() }.toList()
+
+// true when the text links to a note with this title
+fun linksTo(text: String, title: String): Boolean =
+    title.isNotBlank() && noteLinks(text).any { it.equals(title.trim(), ignoreCase = true) }
+
+// pictures put in a note are stored as attachment:name
+fun attachmentNames(text: String): List<String> =
+    Regex("""!\[[^\]]*]\(attachment:([A-Za-z0-9]+)\)""").findAll(text).map { it.groupValues[1] }.distinct().toList()
 
 private val headingLine = Regex("""^(#{1,6})\s+(.*)$""")
 private val taskLine = Regex("""^(\s*)[-*+]\s+\[([ xX])]\s*(.*)$""")
@@ -43,6 +58,11 @@ fun parseMarkdown(text: String): List<MdBlock> {
                 out += MdBlock.Code(code.joinToString("\n"))
             }
             line.isBlank() -> flush()
+            imageLine.matches(line) -> {
+                flush()
+                val m = imageLine.matchEntire(line)!!
+                out += MdBlock.Image(m.groupValues[1], m.groupValues[2])
+            }
             ruleLine.matches(line) -> {
                 flush()
                 out += MdBlock.Rule

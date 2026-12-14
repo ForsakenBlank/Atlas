@@ -44,10 +44,10 @@ import com.forsakenblank.atlas.util.parseMarkdown
 
 private val inlinePattern = Regex(
     """\*\*(.+?)\*\*|__(.+?)__|~~(.+?)~~|==(.+?)==|<u>(.+?)</u>|`([^`]+)`|\[([^\]]+)]\(([^)]+)\)|""" +
-        """(?<![\w*])\*(?!\s)(.+?)(?<!\s)\*|(?<![\w_])_(?!\s)(.+?)(?<!\s)_(?![\w_])""",
+        """(?<![\w*])\*(?!\s)(.+?)(?<!\s)\*|(?<![\w_])_(?!\s)(.+?)(?<!\s)_(?![\w_])|\[\[([^\[\]\n]+)]]""",
 )
 
-private fun AnnotatedString.Builder.appendInline(text: String, colors: ColorScheme) {
+private fun AnnotatedString.Builder.appendInline(text: String, colors: ColorScheme, onNoteLink: ((String) -> Unit)? = null) {
     var at = 0
     for (match in inlinePattern.findAll(text)) {
         append(text.substring(at, match.range.first))
@@ -64,18 +64,29 @@ private fun AnnotatedString.Builder.appendInline(text: String, colors: ColorSche
             }
             g[9].isNotEmpty() -> withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { appendInline(g[9], colors) }
             g[10].isNotEmpty() -> withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { appendInline(g[10], colors) }
+            g[11].isNotEmpty() -> {
+                val name = g[11].trim()
+                val style = SpanStyle(color = colors.primary, fontWeight = FontWeight.Medium, background = colors.primary.copy(alpha = 0.08f))
+                if (onNoteLink != null) {
+                    withLink(LinkAnnotation.Clickable("note:$name") { onNoteLink(name) }) { withStyle(style) { append(name) } }
+                } else {
+                    withStyle(style) { append(name) }
+                }
+            }
         }
         at = match.range.last + 1
     }
     append(text.substring(at))
 }
 
-private fun inline(text: String, colors: ColorScheme): AnnotatedString = buildAnnotatedString { appendInline(text, colors) }
+private fun inline(text: String, colors: ColorScheme, onNoteLink: ((String) -> Unit)? = null): AnnotatedString =
+    buildAnnotatedString { appendInline(text, colors, onNoteLink) }
 
 // the finished look of a markdown note
 @Composable
-fun MarkdownView(text: String, style: TextStyle, onToggleTask: (Int) -> Unit, modifier: Modifier = Modifier) {
+fun MarkdownView(text: String, style: TextStyle, onToggleTask: (Int) -> Unit, modifier: Modifier = Modifier, onNoteLink: ((String) -> Unit)? = null) {
     val colors = MaterialTheme.colorScheme
+    fun inline(text: String, colors: ColorScheme) = inline(text, colors, onNoteLink)
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         parseMarkdown(text).forEach { block ->
             when (block) {
@@ -115,6 +126,7 @@ fun MarkdownView(text: String, style: TextStyle, onToggleTask: (Int) -> Unit, mo
                         .padding(10.dp),
                 )
                 MdBlock.Rule -> HorizontalDivider(Modifier.padding(vertical = 6.dp))
+                is MdBlock.Image -> NotePicture(block.src, block.alt)
                 is MdBlock.Table -> Column(
                     Modifier
                         .horizontalScroll(rememberScrollState())
