@@ -1,5 +1,13 @@
 package com.forsakenblank.atlas.ui.track
 
+import kotlinx.coroutines.launch
+
+import androidx.compose.ui.input.pointer.pointerInput
+
+import androidx.compose.ui.graphics.graphicsLayer
+
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+
 import com.forsakenblank.atlas.ui.common.contextMenu
 
 import androidx.compose.foundation.BorderStroke
@@ -69,8 +77,37 @@ fun TrackerButton(
         MaterialTheme.colorScheme.surfaceContainerHigh
     }
 
+    // on the phone a swipe to the right logs too, like ticking a task
+    val phone = !com.forsakenblank.atlas.ui.common.isPc()
+    val swipe = androidx.compose.runtime.remember { floatArrayOf(0f) }
+    val swipeShift = androidx.compose.runtime.remember { androidx.compose.animation.core.Animatable(0f) }
+    val swipeScope = androidx.compose.runtime.rememberCoroutineScope()
+    val swipeModifier = if (phone && !selecting) {
+        Modifier
+            .graphicsLayer { translationX = swipeShift.value }
+            .pointerInput(summary.id) {
+                val needed = 72.dp.toPx()
+                detectHorizontalDragGestures(
+                    onDragStart = { swipe[0] = 0f },
+                    onDragEnd = {
+                        if (swipe[0] > needed) {
+                            buzz()
+                            onTap()
+                        }
+                        swipeScope.launch { swipeShift.animateTo(0f) }
+                    },
+                    onDragCancel = { swipeScope.launch { swipeShift.animateTo(0f) } },
+                ) { change, amount ->
+                    swipe[0] = (swipe[0] + amount).coerceAtLeast(0f)
+                    if (swipe[0] > 8f) change.consume()
+                    swipeScope.launch { swipeShift.snapTo((swipe[0] * 0.5f).coerceAtMost(needed)) }
+                }
+            }
+    } else {
+        Modifier
+    }
     Card(
-        modifier = modifier.then(if (menu != null) Modifier.contextMenu(menu) else Modifier).combinedClickable(
+        modifier = modifier.then(swipeModifier).then(if (menu != null) Modifier.contextMenu(menu) else Modifier).combinedClickable(
             onClick = {
                 if (!selecting) buzz()
                 onTap()

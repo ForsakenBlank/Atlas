@@ -10,4 +10,11 @@
     <string name="tile_focus">Focus</string>
     <string name="widget_name">Atlas today</string>
     <string name="widget_description">Today\'s tasks and habits, with buttons for a note, focus and the journal</string>
+    <string name="widget_score_name">Atlas score</string>
+    <string name="widget_score_description">The score counter game you played last</string>
+    <string name="widget_trackers_name">Atlas trackers</string>
+    <string name="widget_trackers_description">Today\'s trackers and how far each has got</string>
+    <string name="widget_countdown_name">Atlas coming up</string>
+    <string name="widget_countdown_description">The next birthdays and big dates</string>
+    <string name="tile_quick_log">Quick log</string>
 </resources>

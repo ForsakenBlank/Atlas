@@ -27,9 +27,15 @@ class AtlasApplication : Application() {
     @OptIn(FlowPreview::class)
     private fun keepWidgetFresh() {
         atlas.appScope.launch {
-            combine(atlas.repository.tasks(), atlas.repository.logsSince(startOfDay()), atlas.repository.trackers()) { _, _, _ -> }
+            combine(
+                atlas.repository.tasks(),
+                atlas.repository.logsSince(startOfDay()),
+                atlas.repository.trackers(),
+                atlas.repository.scoreGames(),
+                atlas.repository.countdowns(),
+            ) { _, _, _, _, _ -> }
                 .debounce(1_500)
-                .collect { TodayWidget.refresh(this@AtlasApplication) }
+                .collect { com.forsakenblank.atlas.extras.refreshAllWidgets(this@AtlasApplication) }
         }
     }
 }

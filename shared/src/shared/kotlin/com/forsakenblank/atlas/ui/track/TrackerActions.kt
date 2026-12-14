@@ -1,5 +1,7 @@
 package com.forsakenblank.atlas.ui.track
 
+import androidx.compose.foundation.layout.padding
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -48,6 +50,7 @@ fun rememberTrackerTap(): (TrackerSummary) -> Unit {
     val settings = LocalSettings.current
     val snackbar = LocalSnackbar.current
     val scope = rememberCoroutineScope()
+    val phone = !com.forsakenblank.atlas.ui.common.isPc()
     var asking by remember { mutableStateOf<TrackerSummary?>(null) }
 
     asking?.let { summary ->
@@ -59,7 +62,7 @@ fun rememberTrackerTap(): (TrackerSummary) -> Unit {
                 val hit = summary.tapHitsGoal(value)
                 scope.launch {
                     val id = repo.logValue(summary.id, value, note)
-                    announce(snackbar, settings, repo, summary, hit, id)
+                    announce(snackbar, settings, repo, summary, hit, id, phone)
                 }
             },
         )
@@ -72,7 +75,7 @@ fun rememberTrackerTap(): (TrackerSummary) -> Unit {
                 val hit = summary.tapHitsGoal()
                 scope.launch {
                     val id = repo.tap(summary.id)
-                    if (id != null) announce(snackbar, settings, repo, summary, hit, id)
+                    if (id != null) announce(snackbar, settings, repo, summary, hit, id, phone)
                 }
             }
         }
@@ -86,6 +89,7 @@ private suspend fun announce(
     summary: TrackerSummary,
     hitGoal: Boolean,
     logId: Long,
+    phone: Boolean,
 ) {
     val message = if (hitGoal && settings.celebrateGoals) {
         "Goal hit for ${summary.item.name}, nice one"
@@ -93,7 +97,11 @@ private suspend fun announce(
         summary.tapMessage() ?: return
     }
     snackbar.currentSnackbarData?.dismiss()
-    if (settings.showUndo) {
+    if (phone) {
+        // on the phone the popup sits above the tab bar with a way into the tracker too
+        val result = snackbar.showSnackbar(TrackerLogVisuals(message, if (settings.showUndo) "Undo" else null, summary.id))
+        if (result == SnackbarResult.ActionPerformed) repo.deleteLog(logId)
+    } else if (settings.showUndo) {
         val result = snackbar.showSnackbar(message, actionLabel = "Undo", duration = SnackbarDuration.Short)
         if (result == SnackbarResult.ActionPerformed) repo.deleteLog(logId)
     } else {
@@ -262,4 +270,33 @@ fun PastLogDialog(
             picking = false
         }
     }
+}
+
+// the popup after logging on the phone, it knows which tracker so it can open it
+class TrackerLogVisuals(
+    override val message: String,
+    override val actionLabel: String?,
+    val trackerId: Long,
+) : androidx.compose.material3.SnackbarVisuals {
+    override val withDismissAction: Boolean get() = false
+    override val duration: SnackbarDuration get() = SnackbarDuration.Short
+}
+
+@Composable
+fun TrackerLogSnackbar(data: androidx.compose.material3.SnackbarData, onView: (Long) -> Unit) {
+    val visuals = data.visuals as TrackerLogVisuals
+    androidx.compose.material3.Snackbar(
+        modifier = androidx.compose.ui.Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+        action = {
+            androidx.compose.foundation.layout.Row {
+                visuals.actionLabel?.let { label ->
+                    com.forsakenblank.atlas.ui.common.TextButton(onClick = { data.performAction() }) { Text(label) }
+                }
+                com.forsakenblank.atlas.ui.common.TextButton(onClick = {
+                    data.dismiss()
+                    onView(visuals.trackerId)
+                }) { Text("View tracker") }
+            }
+        },
+    ) { Text(visuals.message) }
 }

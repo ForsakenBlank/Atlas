@@ -78,6 +78,8 @@ class MainActivity : ComponentActivity() {
         const val ACTION_JOURNAL = "com.forsakenblank.atlas.JOURNAL"
         const val ACTION_HABITS = "com.forsakenblank.atlas.HABITS"
         const val ACTION_SYNC = "com.forsakenblank.atlas.SYNC"
+        const val ACTION_QUICK_LOG = "com.forsakenblank.atlas.QUICK_LOG"
+        const val ACTION_SCORE = "com.forsakenblank.atlas.SCORE"
     }
 }
 
@@ -90,6 +92,8 @@ private fun MainActivity.handle(intent: Intent?) {
         MainActivity.ACTION_JOURNAL -> Launch.JOURNAL
         MainActivity.ACTION_HABITS -> Launch.HABITS
         MainActivity.ACTION_SYNC -> Launch.SYNC
+        MainActivity.ACTION_QUICK_LOG -> Launch.QUICK_LOG
+        MainActivity.ACTION_SCORE -> Launch.SCORE
         else -> return
     }
     (application as AtlasApplication).atlas.launches.tryEmit(launch)

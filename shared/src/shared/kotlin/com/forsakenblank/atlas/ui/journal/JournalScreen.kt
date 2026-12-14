@@ -146,6 +146,7 @@ fun JournalScreen(navigator: AtlasNavigator) {
     val notes = entries ?: return
     LaunchedEffect(notes) { vm.load(notes) }
     val today = LocalDate.now()
+    var shown by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableIntStateOf(30) }
 
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
@@ -158,8 +159,15 @@ fun JournalScreen(navigator: AtlasNavigator) {
         val past = notes.filter { it.day != vm.day.toEpochDay() }
         if (past.isNotEmpty()) {
             item(key = "title") { SectionTitle("Earlier") }
-            items(past, key = { it.day }) { note ->
+            items(past.take(shown), key = { it.day }) { note ->
                 EntryRow(note) { vm.open(LocalDate.ofEpochDay(note.day), notes) }
+            }
+            // the rest load a page at a time as the end comes into view
+            if (past.size > shown) {
+                item(key = "more") {
+                    LaunchedEffect(shown) { shown += 30 }
+                    Spacer(Modifier.size(1.dp))
+                }
             }
         }
     }

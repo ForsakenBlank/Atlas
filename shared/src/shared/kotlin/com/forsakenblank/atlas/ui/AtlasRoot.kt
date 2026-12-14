@@ -506,7 +506,15 @@ private fun AtlasRootContent(windowClass: WindowClass) {
                                     BottomBar(tabs = tabs, current = section, settings = settings) { navigator.openSection(it, isTab = true) }
                                 }
                             },
-                            snackbarHost = { SnackbarHost(snackbar) },
+                            snackbarHost = {
+                                SnackbarHost(snackbar) { data ->
+                                    if (data.visuals is com.forsakenblank.atlas.ui.track.TrackerLogVisuals) {
+                                        com.forsakenblank.atlas.ui.track.TrackerLogSnackbar(data) { navigator.openTracker(it) }
+                                    } else {
+                                        androidx.compose.material3.Snackbar(data)
+                                    }
+                                }
+                            },
                             // the bars handle system insets, pages bring their own scaffold
                             contentWindowInsets = WindowInsets(0, 0, 0, 0),
                         ) { padding ->
