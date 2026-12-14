@@ -587,7 +587,6 @@ class AtlasRepository(private val db: AtlasDatabase) {
 
     fun archivedItems(): Flow<List<Item>> = items.archived()
 
-    suspend fun setArchived(ids: Collection<Long>, archived: Boolean) = items.setArchived(ids, archived, System.currentTimeMillis())
 
     // a dragged list saves its new order in one go
     suspend fun reorder(ids: List<Long>) = db.inTransaction {
