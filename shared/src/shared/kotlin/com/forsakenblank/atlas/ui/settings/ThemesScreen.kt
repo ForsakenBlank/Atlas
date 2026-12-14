@@ -2,6 +2,8 @@
 
 package com.forsakenblank.atlas.ui.settings
 
+import androidx.compose.ui.graphics.toPixelMap
+
 import com.forsakenblank.atlas.platform.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -41,6 +43,7 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.ContentPaste
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.ErrorOutline
@@ -324,6 +327,99 @@ private fun AtlasTheme.flipped(toDark: Boolean): AtlasTheme {
     )
 }
 
+// the strongest hue in a picture and a second one well away from it, weighted towards colourful pixels
+private fun pictureHues(image: androidx.compose.ui.graphics.ImageBitmap): Triple<Float, Float, Float>? {
+    val pixels = image.toPixelMap()
+    val step = maxOf(1, maxOf(pixels.width, pixels.height) / 120)
+    val bins = FloatArray(36)
+    val saturation = FloatArray(36)
+    var total = 0f
+    for (y in 0 until pixels.height step step) {
+        for (x in 0 until pixels.width step step) {
+            val c = pixels[x, y]
+            if (c.alpha < 0.5f) continue
+            val hsl = c.toArgb().toHsl()
+            // greys and near black or white say little about the picture's colour
+            val weight = hsl[1] * (1f - kotlin.math.abs(hsl[2] - 0.5f) * 2f)
+            if (weight <= 0.02f) continue
+            val bin = ((hsl[0] / 10f).toInt()).coerceIn(0, 35)
+            bins[bin] += weight
+            saturation[bin] += hsl[1] * weight
+            total += weight
+        }
+    }
+    if (total <= 0f) return null
+    val smooth = FloatArray(36) { i -> bins[(i + 35) % 36] * 0.5f + bins[i] + bins[(i + 1) % 36] * 0.5f }
+    val main = smooth.indices.maxBy { smooth[it] }
+    fun apart(a: Int, b: Int) = minOf((a - b + 36) % 36, (b - a + 36) % 36)
+    val second = smooth.indices.filter { apart(it, main) >= 6 }.maxByOrNull { smooth[it] }?.takeIf { smooth[it] > 0f }
+    val vivid = (saturation[main] / bins[main].coerceAtLeast(0.0001f)).coerceIn(0.45f, 0.85f)
+    return Triple(main * 10f + 5f, (second ?: (main + 15) % 36) * 10f + 5f, vivid)
+}
+
+// a light and a dark theme from a picture's colours, or null when the picture has no colour to go on
+fun themesFromPicture(image: androidx.compose.ui.graphics.ImageBitmap, name: String, settings: AppSettings): Pair<AtlasTheme, AtlasTheme>? {
+    val (hue, second, vivid) = pictureHues(image) ?: return null
+    val stamp = System.currentTimeMillis()
+    val darkBg = hslColor(hue, 0.22f, 0.08f)
+    val darkCard = hslColor(hue, 0.2f, 0.14f)
+    val darkText = hslColor(hue, 0.18f, 0.93f)
+    val dark = AtlasTheme(
+        id = "custom-$stamp-dark", name = uniqueThemeName("$name dark", settings), dark = true,
+        background = darkBg, surface = darkBg, card = darkCard,
+        primary = readable(hslColor(hue, vivid, 0.68f), darkBg, 3f),
+        secondary = readable(hslColor(second, vivid * 0.85f, 0.7f), darkBg, 3f),
+        accent = readable(hslColor((hue + second) / 2f + 180f, vivid * 0.7f, 0.72f), darkBg, 3f),
+        text = darkText,
+        mutedText = readable(hslColor(hue, 0.12f, 0.68f), darkBg, 4.5f),
+        border = lerp(Color(darkCard), Color(darkText), 0.2f).toArgb(),
+        danger = 0xFFFF8A80.toInt(), success = 0xFF81C784.toInt(), warning = 0xFFFFCA28.toInt(),
+    )
+    val lightBg = hslColor(hue, 0.3f, 0.97f)
+    val lightCard = hslColor(hue, 0.3f, 0.92f)
+    val lightText = hslColor(hue, 0.25f, 0.12f)
+    val light = AtlasTheme(
+        id = "custom-$stamp-light", name = uniqueThemeName("$name light", settings), dark = false,
+        background = lightBg, surface = lightBg, card = lightCard,
+        primary = readable(hslColor(hue, vivid, 0.45f), lightBg, 3f),
+        secondary = readable(hslColor(second, vivid * 0.85f, 0.4f), lightBg, 3f),
+        accent = readable(hslColor((hue + second) / 2f + 180f, vivid * 0.7f, 0.45f), lightBg, 3f),
+        text = lightText,
+        mutedText = readable(hslColor(hue, 0.12f, 0.42f), lightBg, 4.5f),
+        border = lerp(Color(lightCard), Color(lightText), 0.18f).toArgb(),
+        danger = 0xFFC62828.toInt(), success = 0xFF2E7D32.toInt(), warning = 0xFFF59E0B.toInt(),
+    )
+    return light to dark
+}
+
+// pick a picture, get a light and a dark theme made from it, both put to use straight away
+@Composable
+fun rememberThemeFromPicture(): () -> Unit {
+    val app = atlasApp()
+    val settings = LocalSettings.current
+    val snackbar = LocalSnackbar.current
+    val scope = rememberCoroutineScope()
+    return platform().rememberOpenBytes(listOf("png", "jpg", "jpeg", "webp", "gif", "bmp")) { bytes, fileName ->
+        if (bytes == null) return@rememberOpenBytes
+        scope.launch {
+            val made = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                com.forsakenblank.atlas.platform.decodeImage(bytes)?.let { image ->
+                    val base = fileName?.substringBeforeLast('.')?.replace('_', ' ')?.replace('-', ' ')?.trim()?.take(24)?.ifBlank { null } ?: "Picture"
+                    themesFromPicture(image, base, settings)
+                }
+            }
+            snackbar.currentSnackbarData?.dismiss()
+            if (made == null) {
+                snackbar.showSnackbar("Couldn't find any colours in that picture")
+                return@launch
+            }
+            val (light, dark) = made
+            app.updateSettings { it.copy(customThemes = it.customThemes + light + dark, lightThemeId = light.id, darkThemeId = dark.id) }
+            snackbar.showSnackbar("Made ${light.name} and ${dark.name} and put them to use")
+        }
+    }
+}
+
 private fun startingDraft(themeId: String, settings: AppSettings, showingDark: Boolean): AtlasTheme {
     settings.customThemes.firstOrNull { it.id == themeId }?.let { return it }
     val newId = "custom-" + System.currentTimeMillis()
@@ -341,6 +437,7 @@ private fun ratioText(ratio: Float): String = "${(ratio * 10).roundToInt() / 10.
 fun ThemeStrip(navigator: AtlasNavigator) {
     val settings = LocalSettings.current
     val useTheme = rememberThemeApplier()
+    val fromPicture = rememberThemeFromPicture()
     val showingDark = settings.isDarkMode()
     val light = settings.themeFor(false)
     val dark = settings.themeFor(true)
@@ -399,6 +496,7 @@ fun ThemesScreen(navigator: AtlasNavigator) {
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
     val useTheme = rememberThemeApplier()
+    val fromPicture = rememberThemeFromPicture()
     val showingDark = settings.isDarkMode()
     val light = settings.themeFor(false)
     val dark = settings.themeFor(true)
@@ -447,6 +545,11 @@ fun ThemesScreen(navigator: AtlasNavigator) {
         title = "Themes",
         onBack = navigator::back,
         actions = {
+            TextButton(onClick = fromPicture) {
+                Icon(Icons.Outlined.Image, contentDescription = null, modifier = Modifier.size(ButtonDefaults.IconSize))
+                Spacer(Modifier.width(ButtonDefaults.IconSpacing))
+                Text("From a picture")
+            }
             TextButton(onClick = { importFromClipboard() }) {
                 Icon(Icons.Outlined.ContentPaste, contentDescription = null, modifier = Modifier.size(ButtonDefaults.IconSize))
                 Spacer(Modifier.width(ButtonDefaults.IconSpacing))

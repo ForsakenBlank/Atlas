@@ -1,5 +1,8 @@
 package com.forsakenblank.atlas.ui.home
 
+import com.forsakenblank.atlas.data.HomeCards
+import com.forsakenblank.atlas.ui.settings.homeLayout
+
 import com.forsakenblank.atlas.platform.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -247,85 +250,96 @@ fun HomeScreen(navigator: AtlasNavigator) {
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            if (settings.showGreeting) {
-                fullWidth { GreetingCard(settings.userName, shortcuts, plan, todayMood, vm::setMood) }
-            }
+            // the cards in the order set in Settings, Home layout. half cards share a row on a wide window
+            settings.homeLayout().filter { !it.hidden }.forEach { card ->
+                val span: (androidx.compose.foundation.lazy.grid.LazyGridItemSpanScope.() -> GridItemSpan) =
+                    if (card.wide) ({ GridItemSpan(maxLineSpan) }) else ({ GridItemSpan(if (maxLineSpan >= 4) maxLineSpan / 2 else maxLineSpan) })
+                when (card.id) {
+                    HomeCards.GREETING -> item(key = card.id, span = span) { GreetingCard(settings.userName, shortcuts, plan, todayMood, vm::setMood) }
 
-            if (settings.showNowNext) {
-                val upNext = nowNextLine(classes, plan.events, minute, settings.use24Hour)
-                if (upNext != null) fullWidth { NowNextCard(upNext) }
-            }
+                    HomeCards.PINS -> if (settings.pins.isNotEmpty()) item(key = card.id, span = span) { PinsCard(navigator) }
 
-            if (settings.showCountdowns && countdowns.isNotEmpty()) {
-                fullWidth {
-                    CountdownStrip(
-                        countdowns = countdowns,
-                        onOpen = { navigator.openCountdown(it.id) },
-                        onSeeAll = { navigator.openSection(Section.COUNTDOWNS, Section.COUNTDOWNS in settings.tabs) },
-                    )
-                }
-            }
+                    HomeCards.SCORE -> item(key = card.id, span = span) { ScoreHomeCard(navigator) }
 
-            if (Section.MONEY !in settings.hiddenSections) {
-                fullWidth { HomeQuickMoney(navigator, isTab = Section.MONEY in settings.tabs) }
-            }
+                    HomeCards.NOW_NEXT -> {
+                        val upNext = nowNextLine(classes, plan.events, minute, settings.use24Hour)
+                        if (upNext != null) item(key = card.id, span = span) { NowNextCard(upNext) }
+                    }
 
-            if (settings.showSectionsRow && extraSections.isNotEmpty()) {
-                fullWidth {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(extraSections, key = { it.name }) { section ->
-                            AssistChip(
-                                onClick = { navigator.openSection(section, isTab = false) },
-                                label = { Text(section.label) },
-                                leadingIcon = { Icon(sectionIcon(section, selected = false), contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    HomeCards.COUNTDOWNS -> if (countdowns.isNotEmpty()) {
+                        item(key = card.id, span = span) {
+                            CountdownStrip(
+                                countdowns = countdowns,
+                                onOpen = { navigator.openCountdown(it.id) },
+                                onSeeAll = { navigator.openSection(Section.COUNTDOWNS, Section.COUNTDOWNS in settings.tabs) },
                             )
                         }
                     }
-                }
-            }
 
-            if (settings.showAgenda) {
-                val tasks = if (settings.tasksOnHome) plan.tasks else emptyList()
-                if (plan.events.isNotEmpty() || tasks.isNotEmpty()) {
-                    fullWidth { SectionTitle("Today") }
-                    items(plan.events, key = { "event-${it.id}" }, span = { GridItemSpan(maxLineSpan) }) { event ->
-                        EventLine(event, settings.use24Hour) { navigator.openEvent(event.id, plan.day.toEpochDay()) }
+                    HomeCards.MONEY -> if (Section.MONEY !in settings.hiddenSections) {
+                        item(key = card.id, span = span) { HomeQuickMoney(navigator, isTab = Section.MONEY in settings.tabs) }
                     }
-                    items(tasks, key = { "task-${it.id}" }, span = { GridItemSpan(maxLineSpan) }) { task ->
-                        TaskRow(
-                            task = task,
-                            subject = task.subjectId?.let { subjects[it] },
-                            onToggle = { vm.setTaskDone(task, it) },
-                            onClick = { editingTask = task },
-                        )
-                    }
-                }
-            }
 
-            fullWidth { SectionTitle("Shortcuts") }
-            if (shortcuts.isEmpty()) {
-                fullWidth { NoShortcuts(navigator) }
-            }
-            items(shortcuts, key = { it.id }) { summary ->
-                TrackerButton(
-                    summary = summary,
-                    onTap = { if (selecting) selected = selected.toggle(summary.id) else tap(summary) },
-                    onLongPress = {
-                        when {
-                            selecting -> selected = selected.toggle(summary.id)
-                            settings.shortcutLongPress == LongPress.SELECT -> selected = setOf(summary.id)
-                            else -> navigator.openTracker(summary.id)
+                    HomeCards.SECTIONS -> if (extraSections.isNotEmpty()) {
+                        item(key = card.id, span = span) {
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(extraSections, key = { it.name }) { section ->
+                                    AssistChip(
+                                        onClick = { navigator.openSection(section, isTab = false) },
+                                        label = { Text(section.label) },
+                                        leadingIcon = { Icon(sectionIcon(section, selected = false), contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                    )
+                                }
+                            }
                         }
-                    },
-                    selecting = selecting,
-                    selected = summary.id in selected,
-                )
-            }
+                    }
 
-            if (settings.showPinnedNotes && pinned.isNotEmpty()) {
-                fullWidth { SectionTitle("Pinned notes") }
-                items(pinned, key = { "note-${it.item.id}" }) { note ->
-                    PinnedNote(note, settings.notePreviewLines) { navigator.openNote(note.item.id) }
+                    HomeCards.AGENDA -> {
+                        val tasks = if (settings.tasksOnHome) plan.tasks else emptyList()
+                        if (plan.events.isNotEmpty() || tasks.isNotEmpty()) {
+                            fullWidth { SectionTitle("Today") }
+                            items(plan.events, key = { "event-${it.id}" }, span = { GridItemSpan(maxLineSpan) }) { event ->
+                                EventLine(event, settings.use24Hour) { navigator.openEvent(event.id, plan.day.toEpochDay()) }
+                            }
+                            items(tasks, key = { "task-${it.id}" }, span = { GridItemSpan(maxLineSpan) }) { task ->
+                                TaskRow(
+                                    task = task,
+                                    subject = task.subjectId?.let { subjects[it] },
+                                    onToggle = { vm.setTaskDone(task, it) },
+                                    onClick = { editingTask = task },
+                                )
+                            }
+                        }
+                    }
+
+                    HomeCards.TRACKERS -> {
+                        fullWidth { SectionTitle("Shortcuts") }
+                        if (shortcuts.isEmpty()) {
+                            fullWidth { NoShortcuts(navigator) }
+                        }
+                        items(shortcuts, key = { it.id }) { summary ->
+                            TrackerButton(
+                                summary = summary,
+                                onTap = { if (selecting) selected = selected.toggle(summary.id) else tap(summary) },
+                                onLongPress = {
+                                    when {
+                                        selecting -> selected = selected.toggle(summary.id)
+                                        settings.shortcutLongPress == LongPress.SELECT -> selected = setOf(summary.id)
+                                        else -> navigator.openTracker(summary.id)
+                                    }
+                                },
+                                selecting = selecting,
+                                selected = summary.id in selected,
+                            )
+                        }
+                    }
+
+                    HomeCards.NOTES -> if (pinned.isNotEmpty()) {
+                        fullWidth { SectionTitle("Pinned notes") }
+                        items(pinned, key = { "note-${it.item.id}" }) { note ->
+                            PinnedNote(note, settings.notePreviewLines) { navigator.openNote(note.item.id) }
+                        }
+                    }
                 }
             }
         }

@@ -327,6 +327,7 @@ private fun RangeRow(
                     valueRange = setting.min..setting.max,
                     steps = setting.steps,
                 )
+                setting.preview?.invoke(value)
             }
         },
         colors = ListItemDefaults.colors(),
@@ -340,6 +341,8 @@ fun rememberSettingsActions(navigator: AtlasNavigator): (SettingsAction) -> Unit
     val scope = rememberCoroutineScope()
     val platform = platform()
     val testReminder = rememberTestReminder()
+    val pickBackground = rememberBackgroundPicker()
+    val themeFromPicture = rememberThemeFromPicture()
     var dialog by remember { mutableStateOf<SettingsAction?>(null) }
 
     val exportLauncher = platform.rememberSaveFile("application/json") { writer ->
@@ -361,6 +364,7 @@ fun rememberSettingsActions(navigator: AtlasNavigator): (SettingsAction) -> Unit
 
     when (dialog) {
         SettingsAction.EDIT_TABS -> TabsDialog(onDismiss = { dialog = null })
+        SettingsAction.HOME_LAYOUT -> HomeLayoutDialog(onDismiss = { dialog = null })
         SettingsAction.PICK_FOCUS_TRACKER -> FocusTrackerDialog(onDismiss = { dialog = null })
         SettingsAction.RESTORE -> ConfirmDialog(
             title = "Restore a backup?",
@@ -419,6 +423,14 @@ fun rememberSettingsActions(navigator: AtlasNavigator): (SettingsAction) -> Unit
             SettingsAction.NOTIFICATION_SETTINGS -> platform.reminders.openSettings()
             SettingsAction.TEST_REMINDER -> testReminder()
             SettingsAction.SYNC -> navigator.openSync()
+            SettingsAction.BACKGROUND_PICTURE -> pickBackground()
+            SettingsAction.THEME_FROM_PICTURE -> themeFromPicture()
+            SettingsAction.REMOVE_BACKGROUND_PICTURE -> scope.launch {
+                app.updateSettings { it.copy(backgroundImage = false) }
+                runCatching { com.forsakenblank.atlas.ui.shell.backgroundFile(platform.appDir).delete() }
+                app.backgroundVersion.value++
+                snackbar.showSnackbar("Background picture removed")
+            }
             SettingsAction.CAELESTIA_LOOK -> scope.launch {
                 app.settingsStore.update {
                     it.copy(

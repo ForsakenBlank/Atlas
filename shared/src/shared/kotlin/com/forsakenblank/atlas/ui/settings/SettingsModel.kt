@@ -21,6 +21,11 @@ import androidx.compose.material.icons.outlined.School
 import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.forsakenblank.atlas.data.AppSettings
+import com.forsakenblank.atlas.data.AppFont
+import com.forsakenblank.atlas.data.BackgroundKind
+import com.forsakenblank.atlas.data.SidebarMode
+import com.forsakenblank.atlas.data.SidebarStyle
+import com.forsakenblank.atlas.data.UiDensity
 import com.forsakenblank.atlas.data.BarLabels
 import com.forsakenblank.atlas.data.CalendarView
 import com.forsakenblank.atlas.data.CardStyle
@@ -70,6 +75,7 @@ enum class SettingsAction {
     OPEN_THEMES, NEW_THEME, EDIT_TABS, BACKUP, RESTORE, STARTER_PACKS, EMPTY_TRASH,
     CLEAR_DONE_TASKS, RESET_SETTINGS, PICK_FOCUS_TRACKER, SUBJECTS, TERMS,
     NOTIFICATION_SETTINGS, TEST_REMINDER, SYNC, CAELESTIA_LOOK, APP_ICON,
+    BACKGROUND_PICTURE, REMOVE_BACKGROUND_PICTURE, HOME_LAYOUT, THEME_FROM_PICTURE,
 }
 
 sealed class Setting(
@@ -111,6 +117,8 @@ sealed class Setting(
         val format: (Float) -> String,
         val get: (AppSettings) -> Float,
         val set: (AppSettings, Float) -> AppSettings,
+        // drawn under the slider with the value it is being dragged to, like the corner roundness preview
+        val preview: (@Composable (Float) -> Unit)? = null,
     ) : Setting(category, title, summary, keywords)
 
     class TextValue(
@@ -173,6 +181,20 @@ val AllSettings: List<Setting> = listOf(
         SettingsCategory.APPEARANCE, "Font", "The typeface used across the app", "typeface font family serif mono",
         options = FontChoice.entries, label = { it.label }, get = { it.font }, set = { s, v -> s.copy(font = v) },
     ),
+    Setting.Choice(
+        SettingsCategory.APPEARANCE, "Heading font", "Titles and headings. Poppins, Inter and the rest come with Atlas", "typeface font family title heading poppins inter manrope outfit jakarta",
+        options = listOf<AppFont?>(null) + AppFont.entries, label = { it?.label ?: "Same as the body font" },
+        get = { it.headingFont }, set = { s, v -> s.copy(headingFont = v) },
+    ),
+    Setting.Choice(
+        SettingsCategory.APPEARANCE, "Body font", "Everything that is not a heading", "typeface font family text body poppins inter manrope outfit jakarta",
+        options = listOf<AppFont?>(null) + AppFont.entries, label = { it?.label ?: "Same as Font above" },
+        get = { it.bodyFont }, set = { s, v -> s.copy(bodyFont = v) },
+    ),
+    Setting.Choice(
+        SettingsCategory.APPEARANCE, "Density", "How much room there is around things", "compact comfy spacing padding tight",
+        options = UiDensity.entries, label = { it.label }, get = { it.density }, set = { s, v -> s.copy(density = v) },
+    ),
     Setting.Toggle(
         SettingsCategory.APPEARANCE, "Bold headings", "Make titles and headings heavier", "font weight",
         get = { it.boldHeadings }, set = { s, v -> s.copy(boldHeadings = v) },
@@ -188,6 +210,7 @@ val AllSettings: List<Setting> = listOf(
     Setting.Range(
         SettingsCategory.APPEARANCE, "Corner roundness", "From sharp corners to round pills", "shape radius rounded corners",
         min = 0f, max = 32f, steps = 15, format = { "${it.roundToInt()} dp" }, get = { it.cornerRadius.toFloat() }, set = { s, v -> s.copy(cornerRadius = v.roundToInt()) },
+        preview = { CornerPreview(it) },
     ),
     Setting.Choice(
         SettingsCategory.APPEARANCE, "Card style", "How cards are drawn", "card border shadow outline",
@@ -197,6 +220,42 @@ val AllSettings: List<Setting> = listOf(
         SettingsCategory.APPEARANCE, "Icon style", "How the icons across Atlas are drawn", "icons symbols outlined rounded sharp filled minimal",
         options = IconStyle.entries, label = { it.label }, get = { it.iconStyle }, set = { s, v -> s.copy(iconStyle = v) },
     ),
+    Setting.Range(
+        SettingsCategory.APPEARANCE, "Glass strength", "How see through glass cards are", "glass blur frosted transparent card",
+        min = 0f, max = 1f, steps = 9, format = ::percent, get = { it.glassStrength }, set = { s, v -> s.copy(glassStrength = v) },
+    ),
+    Setting.Choice(
+        SettingsCategory.APPEARANCE, "Sidebar", "Labels, icons only, or hidden. Ctrl+B switches it", "sidebar rail collapse hide icons",
+        options = SidebarMode.entries, label = { it.label }, get = { it.sidebarMode }, set = { s, v -> s.copy(sidebarMode = v) },
+    ),
+    Setting.Choice(
+        SettingsCategory.APPEARANCE, "Sidebar style", keywords = "sidebar glass solid transparent",
+        options = SidebarStyle.entries, label = { it.label }, get = { it.sidebarStyle }, set = { s, v -> s.copy(sidebarStyle = v) },
+    ),
+    Setting.Toggle(
+        SettingsCategory.APPEARANCE, "Use the system title bar", "The window frame from your desktop instead of Atlas's own. Good for Hyprland and other tiling setups. Takes effect after a restart",
+        "title bar window frame native decorations hyprland tiling",
+        get = { it.nativeTitleBar }, set = { s, v -> s.copy(nativeTitleBar = v) },
+    ),
+    Setting.Choice(
+        SettingsCategory.APPEARANCE, "Moving background", "A slow animation behind every page", "background animated mesh aurora stars starfield",
+        options = BackgroundKind.entries, label = { it.label }, get = { it.background }, set = { s, v -> s.copy(background = v) },
+    ),
+    Setting.Range(
+        SettingsCategory.APPEARANCE, "Background strength", "How much the moving background shows", "background intensity",
+        min = 0.1f, max = 1f, steps = 8, format = ::percent, get = { it.backgroundIntensity }, set = { s, v -> s.copy(backgroundIntensity = v) },
+    ),
+    Setting.Action(SettingsCategory.APPEARANCE, "Background picture", "Pick a picture to show behind every page", "background wallpaper image photo picture", SettingsAction.BACKGROUND_PICTURE),
+    Setting.Action(SettingsCategory.APPEARANCE, "Remove the background picture", keywords = "background wallpaper image photo picture", action = SettingsAction.REMOVE_BACKGROUND_PICTURE),
+    Setting.Range(
+        SettingsCategory.APPEARANCE, "Picture blur", keywords = "background picture blur",
+        min = 0f, max = 40f, steps = 7, format = { "${it.roundToInt()}" }, get = { it.backgroundBlur.toFloat() }, set = { s, v -> s.copy(backgroundBlur = v.roundToInt()) },
+    ),
+    Setting.Range(
+        SettingsCategory.APPEARANCE, "Picture dim", "Darkens the picture so text stays easy to read", "background picture dim dark",
+        min = 0f, max = 0.8f, steps = 7, format = ::percent, get = { it.backgroundDim }, set = { s, v -> s.copy(backgroundDim = v) },
+    ),
+    Setting.Action(SettingsCategory.APPEARANCE, "Theme from a picture", "Pick a picture and Atlas makes a light and a dark theme from its colours", "theme picture photo image colours palette wallpaper", SettingsAction.THEME_FROM_PICTURE),
     Setting.Action(SettingsCategory.APPEARANCE, "App icon", "Pick the colours of the Atlas icon on your home screen or taskbar", "launcher icon logo colour", SettingsAction.APP_ICON),
 
     // motion
@@ -251,6 +310,7 @@ val AllSettings: List<Setting> = listOf(
         SettingsCategory.HOME, "Your name", "Used in the greeting", "name greeting personal",
         get = { it.userName }, set = { s, v -> s.copy(userName = v) },
     ),
+    Setting.Action(SettingsCategory.HOME, "Home layout", "Move, resize and hide the cards on Home", "home layout widgets cards order reorder hide resize", SettingsAction.HOME_LAYOUT),
     Setting.Toggle(SettingsCategory.HOME, "Greeting card", "Date, greeting and what is left today", "today card", get = { it.showGreeting }, set = { s, v -> s.copy(showGreeting = v) }),
     Setting.Toggle(SettingsCategory.HOME, "Now and next", "Your current and next class or event", "timetable class event", get = { it.showNowNext }, set = { s, v -> s.copy(showNowNext = v) }),
     Setting.Toggle(SettingsCategory.HOME, "Today's agenda", "Events and tasks due today", "agenda events tasks", get = { it.showAgenda }, set = { s, v -> s.copy(showAgenda = v) }),
@@ -284,9 +344,13 @@ val AllSettings: List<Setting> = listOf(
     Setting.Choice(SettingsCategory.NOTES, "Editor text size", keywords = "font size editor", options = TextSize.entries, label = { it.label }, get = { it.editorTextSize }, set = { s, v -> s.copy(editorTextSize = v) }),
     Setting.Choice(SettingsCategory.NOTES, "Editor font", keywords = "font typeface", options = NoteFont.entries, label = { it.label }, get = { it.noteFont }, set = { s, v -> s.copy(noteFont = v) }),
     Setting.Choice(SettingsCategory.NOTES, "Editor line spacing", keywords = "line height", options = NoteSpacing.entries, label = { it.label }, get = { it.noteSpacing }, set = { s, v -> s.copy(noteSpacing = v) }),
+    Setting.Toggle(SettingsCategory.NOTES, "Save versions as you type", "Keeps the last 30 versions of each note, open them from the note's menu", "history version backup restore", get = { it.autoNoteVersions }, set = { s, v -> s.copy(autoNoteVersions = v) }),
     Setting.Toggle(SettingsCategory.NOTES, "New notes are markdown", "The + button in Explorer always lets you pick", "markdown md format", get = { it.newNotesMarkdown }, set = { s, v -> s.copy(newNotesMarkdown = v) }),
 
     // track
+    Setting.Toggle(SettingsCategory.TRACK, "Tracker reminders", "Each tracker can remind you at set times, from its edit page", "reminder notification tracker remind", get = { it.trackerReminders }, set = { s, v -> s.copy(trackerReminders = v) }),
+    Setting.Toggle(SettingsCategory.TRACK, "Corner popups", "On the PC, reminders pop up in the corner in Luminescent's style with a Log button", "luminescent popup corner notification pc", get = { it.luminescentPopups }, set = { s, v -> s.copy(luminescentPopups = v) }),
+    Setting.Toggle(SettingsCategory.TRACK, "System notifications", "On the PC, reminders also show as normal desktop notifications", "desktop notification system pc", get = { it.systemNotifications }, set = { s, v -> s.copy(systemNotifications = v) }),
     Setting.Toggle(SettingsCategory.TRACK, "Undo after logging", "Show an Undo button after each tap", "undo snackbar", get = { it.showUndo }, set = { s, v -> s.copy(showUndo = v) }),
     Setting.Toggle(SettingsCategory.TRACK, "Streaks on buttons", "Show the current streak on each tracker button", "streak flame", get = { it.showStreaksOnCards }, set = { s, v -> s.copy(showStreaksOnCards = v) }),
     Setting.Choice(
@@ -421,10 +485,13 @@ val AllSettings: List<Setting> = listOf(
 // these only mean something on a phone, the pc version leaves them out
 private val PhoneOnly = setOf("Wallpaper colours", "Hide in recent apps", "Haptics", "Keep the screen on")
 
+// and these only on the pc
+private val PcOnly = setOf("Sidebar", "Sidebar style", "Use the system title bar", "Corner popups", "System notifications")
+
 @Composable
 fun visibleSettings(): List<Setting> {
     val pc = platform().kind == DeviceKind.PC
-    return remember(pc) { if (pc) AllSettings.filter { it.title !in PhoneOnly } else AllSettings }
+    return remember(pc) { if (pc) AllSettings.filter { it.title !in PhoneOnly } else AllSettings.filter { it.title !in PcOnly } }
 }
 
 fun Setting.matches(query: String): Boolean {
