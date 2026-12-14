@@ -1,5 +1,11 @@
 package com.forsakenblank.atlas.ui.countdowns
 
+import com.forsakenblank.atlas.ui.common.MenuHeader
+
+import com.forsakenblank.atlas.ui.common.menu
+
+import com.forsakenblank.atlas.ui.common.contextMenu
+
 import com.forsakenblank.atlas.platform.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -421,8 +427,24 @@ private fun CountdownCard(
     val (number, caption) = bigCount(countdown, today)
     val milestone = countdown.milestone(today)
     val outline = if (selected) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, CardDefaults.shape) else Modifier
+    val app = com.forsakenblank.atlas.ui.common.atlasApp()
+    val snackbar = com.forsakenblank.atlas.ui.LocalSnackbar.current
     AtlasCard(
-        modifier = modifier.fillMaxWidth().then(outline),
+        modifier = modifier.fillMaxWidth().then(outline).contextMenu {
+            menu(MenuHeader(countdown.title, caption)) {
+                item("Edit") { onClick() }
+                item("Select") { onLongClick() }
+                separator()
+                item("Delete", danger = true) {
+                    app.appScope.launch {
+                        app.repository.deleteCountdown(countdown.id)
+                        if (snackbar.showSnackbar("Deleted ${countdown.title}", actionLabel = "Undo") == androidx.compose.material3.SnackbarResult.ActionPerformed) {
+                            app.repository.saveCountdown(countdown)
+                        }
+                    }
+                }
+            }
+        },
         color = cardTint(countdown),
         onClick = onClick,
         onLongClick = onLongClick,

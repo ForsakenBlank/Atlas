@@ -1,5 +1,9 @@
 package com.forsakenblank.atlas.ui.journal
 
+import com.forsakenblank.atlas.ui.common.MenuHeader
+
+import com.forsakenblank.atlas.ui.common.menu
+
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -254,7 +258,13 @@ private fun MoodStrip(notes: List<DayNote>, today: LocalDate, onOpen: (LocalDate
 @Composable
 private fun EntryRow(note: DayNote, onClick: () -> Unit) {
     val mood = Mood.of(note.mood)
-    AtlasCard(Modifier.fillMaxWidth(), onClick = onClick) {
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    AtlasCard(Modifier.fillMaxWidth(), onClick = onClick, menu = {
+        menu(MenuHeader(LocalDate.ofEpochDay(note.day).format(shortDate), mood?.face)) {
+            item("Open") { onClick() }
+            item("Copy the text") { clipboard.setText(androidx.compose.ui.text.AnnotatedString(note.text)) }
+        }
+    }) {
         Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(mood?.face ?: "📝", fontSize = 24.sp)
             Spacer(Modifier.size(12.dp))

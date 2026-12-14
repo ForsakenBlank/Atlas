@@ -1,5 +1,29 @@
 package com.forsakenblank.atlas.ui.common
 
+import androidx.compose.ui.Alignment
+
+import androidx.compose.foundation.verticalScroll
+
+import androidx.compose.foundation.rememberScrollState
+
+import androidx.compose.foundation.layout.padding
+
+import androidx.compose.foundation.layout.heightIn
+
+import androidx.compose.foundation.layout.fillMaxWidth
+
+import androidx.compose.foundation.layout.Row
+
+import androidx.compose.ui.input.key.type
+
+import androidx.compose.ui.input.key.key
+
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+
+import androidx.compose.ui.focus.focusRequester
+
+import androidx.compose.foundation.focusable
+
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -106,4 +130,52 @@ fun <T> ReorderableColumn(
 @Composable
 fun DragHandle(handle: Modifier) {
     Icon(Icons.Outlined.DragIndicator, contentDescription = "Drag to move", modifier = handle)
+}
+
+// drag rows into a new order, saved when Done is pressed
+@Composable
+fun <T> ReorderDialog(title: String, items: List<T>, key: (T) -> Any, label: (T) -> String, onDismiss: () -> Unit, onSave: (List<T>) -> Unit) {
+    var order by remember(items.map(key)) { mutableStateOf(items) }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { androidx.compose.material3.Text(title) },
+        text = {
+            Column(Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState())) {
+                ReorderableColumn(order, key = key, onMove = { order = it }, gap = 6.dp) { item, handle, _ ->
+                    androidx.compose.material3.Surface(
+                        color = androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerHigh,
+                        shape = androidx.compose.material3.MaterialTheme.shapes.medium,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(Modifier.padding(horizontal = 8.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            DragHandle(handle)
+                            androidx.compose.material3.Text(label(item), modifier = Modifier.padding(start = 8.dp))
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { onSave(order) }) { androidx.compose.material3.Text("Done") } },
+        dismissButton = { TextButton(onClick = onDismiss) { androidx.compose.material3.Text("Cancel") } },
+    )
+}
+
+// the Delete key takes away whatever is selected. the box takes focus while something is selected
+@Composable
+fun Modifier.deleteKey(active: Boolean, onDelete: () -> Unit): Modifier {
+    val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+    androidx.compose.runtime.LaunchedEffect(active) { if (active) runCatching { focus.requestFocus() } }
+    return this
+        .focusRequester(focus)
+        .focusable()
+        .onPreviewKeyEvent { e ->
+            if (active && e.type == androidx.compose.ui.input.key.KeyEventType.KeyDown &&
+                e.key == androidx.compose.ui.input.key.Key.Delete
+            ) {
+                onDelete()
+                true
+            } else {
+                false
+            }
+        }
 }

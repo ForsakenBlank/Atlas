@@ -1,5 +1,7 @@
 package com.forsakenblank.atlas.ui.track
 
+import com.forsakenblank.atlas.ui.common.contextMenu
+
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
@@ -56,6 +58,7 @@ fun TrackerButton(
     modifier: Modifier = Modifier,
     selecting: Boolean = false,
     selected: Boolean = false,
+    menu: (() -> com.forsakenblank.atlas.ui.common.Menu)? = null,
 ) {
     val buzz = rememberHaptic()
     val showStreak = LocalSettings.current.showStreaksOnCards && summary.streak > 0
@@ -67,7 +70,7 @@ fun TrackerButton(
     }
 
     Card(
-        modifier = modifier.combinedClickable(
+        modifier = modifier.then(if (menu != null) Modifier.contextMenu(menu) else Modifier).combinedClickable(
             onClick = {
                 if (!selecting) buzz()
                 onTap()

@@ -227,6 +227,7 @@ fun HomeScreen(navigator: AtlasNavigator) {
     var confirmRemove by remember { mutableStateOf(false) }
     val snackbar = LocalSnackbar.current
     val selecting = selected.isNotEmpty()
+    val menus = com.forsakenblank.atlas.ui.common.rememberItemMenus(navigator)
 
     // a shortcut can vanish while selected, for example when it is trashed from Track
     LaunchedEffect(shortcuts) {
@@ -330,6 +331,7 @@ fun HomeScreen(navigator: AtlasNavigator) {
                                 },
                                 selecting = selecting,
                                 selected = summary.id in selected,
+                                menu = { menus.forTracker(summary) },
                             )
                         }
                     }

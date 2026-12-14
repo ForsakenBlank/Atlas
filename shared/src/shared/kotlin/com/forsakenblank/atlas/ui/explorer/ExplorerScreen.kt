@@ -1,5 +1,7 @@
 package com.forsakenblank.atlas.ui.explorer
 
+import com.forsakenblank.atlas.ui.common.contextMenu
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.width
@@ -208,6 +210,18 @@ fun ExplorerScreen(navigator: AtlasNavigator) {
     }
     val scope = rememberCoroutineScope()
     var dialog by remember { mutableStateOf<ExplorerDialog?>(null) }
+    // a folder's "New here" opens it first, then makes the new thing inside
+    val newHere: (Item, ItemType) -> Unit = { folder, type ->
+        vm.open(folder.id)
+        when (type) {
+            ItemType.NOTE -> scope.launch { navigator.openNote(vm.createNote(settings.newNotesMarkdown)) }
+            ItemType.TRACKER -> dialog = ExplorerDialog.NewTracker
+            ItemType.SHEET -> dialog = ExplorerDialog.NewSheet
+            ItemType.FOLDER -> dialog = ExplorerDialog.NewFolder
+        }
+    }
+    val menus = com.forsakenblank.atlas.ui.common.rememberItemMenus(navigator, onNewHere = newHere)
+    val multi = com.forsakenblank.atlas.ui.common.rememberMultiSelect()
     var addMenu by remember { mutableStateOf(false) }
 
     BackHandler(enabled = folderId != null && !selecting) { vm.up() }
@@ -304,8 +318,12 @@ fun ExplorerScreen(navigator: AtlasNavigator) {
                     selecting = selecting,
                     selected = item.id in selectedIds,
                     onSelect = { toggle(item) },
+                    menu = { menus.forItem(item) },
                     onOpen = {
-                        if (selecting) {
+                        val picked = multi(children.map { it.id }, item.id, selectedIds)
+                        if (picked != null) {
+                            selectedIds = picked
+                        } else if (selecting) {
                             toggle(item)
                         } else when (item.type) {
                             ItemType.FOLDER -> vm.open(item.id)
@@ -511,7 +529,9 @@ private fun ExplorerRow(
     onColour: () -> Unit,
     onMove: () -> Unit,
     onTrash: () -> Unit,
+    menu: (() -> com.forsakenblank.atlas.ui.common.Menu)? = null,
 ) {
+    val rightClick = menu
     var menu by remember { mutableStateOf(false) }
     val tint = item.color.toItemColor(MaterialTheme.colorScheme.onSurfaceVariant)
     val kind = when (item.type) {
@@ -521,7 +541,7 @@ private fun ExplorerRow(
         ItemType.SHEET -> "Sheet"
     }
     val shade = if (selected) Modifier.background(MaterialTheme.colorScheme.secondaryContainer) else Modifier
-    Box {
+    Box(if (rightClick != null) Modifier.contextMenu(rightClick) else Modifier) {
         if (tile) {
             Column(
                 Modifier

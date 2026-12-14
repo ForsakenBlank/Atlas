@@ -2,6 +2,8 @@
 
 package com.forsakenblank.atlas.ui.track
 
+import com.forsakenblank.atlas.ui.common.deleteKey
+
 import com.forsakenblank.atlas.platform.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -95,6 +97,10 @@ class TrackViewModel(private val repo: AtlasRepository) : ViewModel() {
         viewModelScope.launch { repo.restoreAll(ids) }
     }
 
+    fun reorder(ids: List<Long>) {
+        viewModelScope.launch { repo.reorder(ids) }
+    }
+
     fun setOnHome(ids: Set<Long>, show: Boolean) {
         viewModelScope.launch { repo.setOnHome(ids, show) }
     }
@@ -109,12 +115,16 @@ fun TrackScreen(navigator: AtlasNavigator) {
     val settings = LocalSettings.current
     val tap = rememberTrackerTap()
     var creating by remember { mutableStateOf(false) }
+    var reordering by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf(emptySet<Long>()) }
     var confirmTrash by remember { mutableStateOf(false) }
     val snackbar = LocalSnackbar.current
     val scope = rememberCoroutineScope()
     val selecting = selected.isNotEmpty()
     val holdToSelect = settings.shortcutLongPress == LongPress.SELECT
+    val menus = com.forsakenblank.atlas.ui.common.rememberItemMenus(navigator)
+    val multi = com.forsakenblank.atlas.ui.common.rememberMultiSelect()
+    val order = trackers.map { it.id }
 
     LaunchedEffect(trackers) {
         val ids = trackers.map { it.id }.toSet()
@@ -129,7 +139,7 @@ fun TrackScreen(navigator: AtlasNavigator) {
         }
     }
 
-    Box(Modifier.fillMaxSize()) {
+    Box(Modifier.fillMaxSize().deleteKey(selecting) { confirmTrash = true }) {
         LazyVerticalGrid(
             columns = GridCells.Adaptive(minSize = settings.shortcutSize.minWidth.dp),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
@@ -146,11 +156,15 @@ fun TrackScreen(navigator: AtlasNavigator) {
                 }
             } else if (trackers.isNotEmpty()) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
+                    androidx.compose.foundation.layout.Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         if (holdToSelect) "Tap to log, hold to select. Open one to see its stats and history." else "Tap to log, hold to see stats and history.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
                     )
+                    if (trackers.size > 1) TextButton(onClick = { reordering = true }) { Text("Reorder") }
+                    }
                 }
             }
             // trackers sharing a group show on one card, the rest as their own buttons, in the order they come
@@ -162,7 +176,14 @@ fun TrackScreen(navigator: AtlasNavigator) {
                     item(key = summary.id) {
                         TrackerButton(
                             summary = summary,
-                            onTap = { if (selecting) selected = selected.toggle(summary.id) else tap(summary) },
+                            onTap = {
+                                val picked = multi(order, summary.id, selected)
+                                when {
+                                    picked != null -> selected = picked
+                                    selecting -> selected = selected.toggle(summary.id)
+                                    else -> tap(summary)
+                                }
+                            },
                             onLongPress = {
                                 when {
                                     selecting -> selected = selected.toggle(summary.id)
@@ -172,6 +193,7 @@ fun TrackScreen(navigator: AtlasNavigator) {
                             },
                             selecting = selecting,
                             selected = summary.id in selected,
+                            menu = { menus.forTracker(summary) },
                         )
                     }
                 } else if (placed.add(group)) {
@@ -180,7 +202,14 @@ fun TrackScreen(navigator: AtlasNavigator) {
                         TrackerGroupCard(group, members, settings.shortcutSize.minWidth.dp) { member ->
                             TrackerButton(
                                 summary = member,
-                                onTap = { if (selecting) selected = selected.toggle(member.id) else tap(member) },
+                                onTap = {
+                                    val picked = multi(order, member.id, selected)
+                                    when {
+                                        picked != null -> selected = picked
+                                        selecting -> selected = selected.toggle(member.id)
+                                        else -> tap(member)
+                                    }
+                                },
                                 onLongPress = {
                                     when {
                                         selecting -> selected = selected.toggle(member.id)
@@ -190,6 +219,7 @@ fun TrackScreen(navigator: AtlasNavigator) {
                                 },
                                 selecting = selecting,
                                 selected = member.id in selected,
+                                menu = { menus.forTracker(member) },
                             )
                         }
                     }
@@ -288,6 +318,18 @@ fun TrackScreen(navigator: AtlasNavigator) {
 
     if (creating) {
         NewTrackerDialog(parentId = null, onDismiss = { creating = false }, onCreated = { creating = false })
+    }
+    if (reordering) {
+        com.forsakenblank.atlas.ui.common.ReorderDialog(
+            title = "Reorder trackers",
+            items = trackers,
+            key = { it.id },
+            label = { it.item.name },
+            onDismiss = { reordering = false },
+        ) { order ->
+            reordering = false
+            vm.reorder(order.map { it.id })
+        }
     }
 }
 

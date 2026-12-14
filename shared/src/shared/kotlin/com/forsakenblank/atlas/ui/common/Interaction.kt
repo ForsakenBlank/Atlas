@@ -1,5 +1,8 @@
 package com.forsakenblank.atlas.ui.common
 
+import androidx.compose.ui.input.pointer.isShiftPressed
+import androidx.compose.ui.input.pointer.isCtrlPressed
+import androidx.compose.ui.input.pointer.isMetaPressed
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -349,4 +352,31 @@ fun TextButton(
         onClick, modifier.pressScale(source).then(if (enabled) Modifier.handCursor() else Modifier),
         enabled, shape, colors, elevation, border, contentPadding, source, content,
     )
+}
+
+// ctrl click adds one to the selection, shift click takes in everything between it and the last one picked.
+// gives back the new selection, or null for a plain click
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+@Composable
+fun rememberMultiSelect(): (all: List<Long>, id: Long, selected: Set<Long>) -> Set<Long>? {
+    val info = androidx.compose.ui.platform.LocalWindowInfo.current
+    val anchor = remember { longArrayOf(-1L) }
+    return { all, id, selected ->
+        val keys = info.keyboardModifiers
+        when {
+            keys.isShiftPressed && anchor[0] >= 0 && anchor[0] in all -> {
+                val a = all.indexOf(anchor[0])
+                val b = all.indexOf(id)
+                selected + all.subList(minOf(a, b), maxOf(a, b) + 1)
+            }
+            keys.isCtrlPressed || keys.isMetaPressed -> {
+                anchor[0] = id
+                if (id in selected) selected - id else selected + id
+            }
+            else -> {
+                anchor[0] = id
+                null
+            }
+        }
+    }
 }

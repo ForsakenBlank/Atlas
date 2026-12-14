@@ -2,6 +2,12 @@
 
 package com.forsakenblank.atlas.ui.timetable
 
+import com.forsakenblank.atlas.ui.common.MenuHeader
+
+import com.forsakenblank.atlas.ui.common.menu
+
+import com.forsakenblank.atlas.ui.common.contextMenu
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -546,10 +552,17 @@ private fun DayColumn(
 private fun ClassBlock(item: ClassSlot, use24: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val background = item.subject.color.toItemColor(MaterialTheme.colorScheme.primary)
     val content = background.onColor()
+    val app = com.forsakenblank.atlas.ui.common.atlasApp()
     Column(
         modifier
             .clip(MaterialTheme.shapes.small)
             .background(background)
+            .contextMenu {
+                menu(MenuHeader(item.subject.name, item.room)) {
+                    item("Edit") { onClick() }
+                    item("Delete this lesson", danger = true) { app.appScope.launch { app.repository.deleteSlot(item.slot.id) } }
+                }
+            }
             .clickable(onClick = onClick)
             .padding(horizontal = 4.dp, vertical = 3.dp),
     ) {

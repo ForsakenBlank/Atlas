@@ -1,5 +1,9 @@
 package com.forsakenblank.atlas.ui.notes
 
+import com.forsakenblank.atlas.ui.common.deleteKey
+
+import com.forsakenblank.atlas.ui.common.contextMenu
+
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import com.forsakenblank.atlas.platform.BackHandler
@@ -144,6 +148,8 @@ fun NotesScreen(navigator: AtlasNavigator) {
     var confirmTrash by remember { mutableStateOf(false) }
     val snackbar = LocalSnackbar.current
     val selecting = selected.isNotEmpty()
+    val menus = com.forsakenblank.atlas.ui.common.rememberItemMenus(navigator)
+    val multi = com.forsakenblank.atlas.ui.common.rememberMultiSelect()
 
     LaunchedEffect(sorted) {
         val ids = sorted.map { it.item.id }.toSet()
@@ -151,7 +157,7 @@ fun NotesScreen(navigator: AtlasNavigator) {
     }
     BackHandler(enabled = selecting) { selected = emptySet() }
 
-    Box(Modifier.fillMaxSize()) {
+    Box(Modifier.fillMaxSize().deleteKey(selecting) { confirmTrash = true }) {
         LazyVerticalGrid(
             columns = if (grid) GridCells.Adaptive(160.dp) else GridCells.Fixed(1),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 96.dp),
@@ -199,8 +205,14 @@ fun NotesScreen(navigator: AtlasNavigator) {
                     compact = settings.noteLayout == NoteLayout.COMPACT,
                     selected = note.item.id in selected,
                     onLongClick = { selected = selected.toggle(note.item.id) },
+                    menu = { menus.forNote(note.item, note.text) },
                 ) {
-                    if (selecting) selected = selected.toggle(note.item.id) else navigator.openNote(note.item.id)
+                    val picked = multi(sorted.map { it.item.id }, note.item.id, selected)
+                    when {
+                        picked != null -> selected = picked
+                        selecting -> selected = selected.toggle(note.item.id)
+                        else -> navigator.openNote(note.item.id)
+                    }
                 }
             }
         }
@@ -273,10 +285,15 @@ fun NoteCard(
     compact: Boolean = false,
     selected: Boolean = false,
     onLongClick: (() -> Unit)? = null,
+    menu: (() -> com.forsakenblank.atlas.ui.common.Menu)? = null,
     onClick: () -> Unit,
 ) {
     val outline = if (selected) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, CardDefaults.shape) else Modifier
-    AtlasCard(modifier = Modifier.fillMaxWidth().then(outline), onClick = onClick, onLongClick = onLongClick) {
+    AtlasCard(
+        modifier = Modifier.fillMaxWidth().then(outline).then(if (menu != null) Modifier.contextMenu(menu) else Modifier),
+        onClick = onClick,
+        onLongClick = onLongClick,
+    ) {
         Row(Modifier.height(IntrinsicSize.Min)) {
             // colour stripe down the side of the card
             note.item.color?.let { c ->

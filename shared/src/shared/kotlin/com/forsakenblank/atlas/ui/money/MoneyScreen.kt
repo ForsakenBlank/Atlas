@@ -1,5 +1,9 @@
 package com.forsakenblank.atlas.ui.money
 
+import com.forsakenblank.atlas.ui.common.MenuHeader
+
+import com.forsakenblank.atlas.ui.common.menu
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -403,6 +407,8 @@ private fun Overview(
 
 @Composable
 private fun Activity(accounts: List<MoneyAccount>, entries: List<MoneyEntry>, onOpen: (MoneyEntry) -> Unit) {
+    val app = com.forsakenblank.atlas.ui.common.atlasApp()
+    val snackbar = com.forsakenblank.atlas.ui.LocalSnackbar.current
     var filter by rememberSaveable { mutableStateOf<Long?>(null) }
     val names = accounts.associate { it.id to it.name }
     val shown = entries.filter { filter == null || it.accountId == filter }
@@ -435,7 +441,25 @@ private fun Activity(accounts: List<MoneyAccount>, entries: List<MoneyEntry>, on
                         )
                     }
                     items(list, key = { it.id }) { entry ->
-                        AtlasCard(Modifier.fillMaxWidth(), onClick = { onOpen(entry) }) {
+                        AtlasCard(Modifier.fillMaxWidth(), onClick = { onOpen(entry) }, menu = {
+                            menu(MenuHeader(entry.category?.takeIf { it.isNotBlank() } ?: "Entry", pounds(entry.amountPence))) {
+                                item("Edit") { onOpen(entry) }
+                                if (entry.transferId == null) {
+                                    item("Duplicate for today") {
+                                        app.appScope.launch { app.repository.saveMoneyEntry(entry.copy(id = 0, day = LocalDate.now().toEpochDay(), created = System.currentTimeMillis())) }
+                                    }
+                                }
+                                separator()
+                                item("Delete", danger = true) {
+                                    app.appScope.launch {
+                                        app.repository.deleteMoneyEntry(entry)
+                                        if (entry.transferId == null && snackbar.showSnackbar("Deleted", actionLabel = "Undo") == androidx.compose.material3.SnackbarResult.ActionPerformed) {
+                                            app.repository.saveMoneyEntry(entry)
+                                        }
+                                    }
+                                }
+                            }
+                        }) {
                             Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {
                                     Text(entry.category?.takeIf { it.isNotBlank() } ?: "Uncategorised", style = MaterialTheme.typography.bodyLarge)
