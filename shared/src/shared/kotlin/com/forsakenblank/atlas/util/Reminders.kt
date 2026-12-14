@@ -12,7 +12,14 @@ import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 
 // the key stays the same for the same reminder, so rescheduling keeps its notification id
-data class Reminder(val key: String, val at: Long, val title: String, val text: String)
+data class Reminder(
+    val key: String,
+    val at: Long,
+    val title: String,
+    val text: String,
+    val trackerId: Long? = null, // a tracker reminder, which can be logged straight from the popup
+    val color: Int? = null,
+)
 
 // how far ahead alarms are set, the refresh after midnight tops it back up
 const val REMINDER_DAYS = 8
@@ -50,6 +57,7 @@ fun planReminders(
     events: List<Event>,
     tasks: List<Task>,
     countdowns: List<Countdown>,
+    trackers: List<com.forsakenblank.atlas.data.TrackerWithItem> = emptyList(),
 ): List<Reminder> {
     if (!settings.remindersOn) return emptyList()
     val end = Instant.ofEpochMilli(now).atZone(zone).plusDays(REMINDER_DAYS.toLong()).toInstant().toEpochMilli()
@@ -116,6 +124,19 @@ fun planReminders(
                         else -> "${day.format(shortDay)} at $time"
                     }
                     found += Reminder(key, at, event.title, listOfNotNull(whenText, place).joinToString(" · "))
+                }
+            }
+        }
+    }
+
+    if (settings.trackerReminders) {
+        for (t in trackers) {
+            if (t.item.archived || t.item.deletedAt != null) continue
+            val times = t.tracker.reminders.orEmpty().split(',').mapNotNull { it.trim().toIntOrNull() }.filter { it in 0 until 24 * 60 }
+            for (day in days(today, lastDay)) {
+                for (minute in times) {
+                    val at = day.atTime(LocalTime.of(minute / 60, minute % 60)).atZone(zone).toInstant().toEpochMilli()
+                    found += Reminder("tracker-${t.item.id}-$day-$minute", at, t.item.name, "Time to log ${t.item.name}", trackerId = t.item.id, color = t.item.color)
                 }
             }
         }

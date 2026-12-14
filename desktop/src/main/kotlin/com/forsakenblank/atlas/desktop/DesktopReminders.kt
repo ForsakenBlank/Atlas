@@ -22,6 +22,9 @@ class DesktopReminders(private val icon: File) : ReminderHost {
     // set by main so the next day gets planned just after midnight
     var onNewDay: suspend () -> Unit = {}
 
+    // main swaps this for one that knows about tracker reminders and the corner popups
+    var deliver: suspend (Reminder) -> Unit = { show(it.title, it.text) }
+
     // windows has no notify-send, the tray icon shows them instead
     var showOnWindows: (String, String) -> Unit = { _, _ -> }
 
@@ -44,7 +47,7 @@ class DesktopReminders(private val icon: File) : ReminderHost {
         val upcoming = planned.filter { it.at > now }.map { reminder ->
             scope.launch {
                 delay(reminder.at - System.currentTimeMillis())
-                show(reminder.title, reminder.text)
+                runCatching { deliver(reminder) }
             }
         }
         val zone = ZoneId.systemDefault()
@@ -59,7 +62,7 @@ class DesktopReminders(private val icon: File) : ReminderHost {
     @Composable
     override fun rememberPermissionRequest(onResult: (Boolean) -> Unit): () -> Unit = { onResult(allowed()) }
 
-    private fun show(title: String, text: String) {
+    fun show(title: String, text: String) {
         if (isWindows()) {
             showOnWindows(title, text)
             return

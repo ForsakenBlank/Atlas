@@ -29,6 +29,10 @@ data class TrackerSummary(
     val todaySeconds: Long,
     val todayValue: Double? = null, // number and rating trackers, null when nothing is logged today
     val streak: Int = 0,
+    // the same three for this week or month, when the goal is for a week or a month
+    val periodCount: Int = todayCount,
+    val periodSeconds: Long = todaySeconds,
+    val periodValue: Double? = todayValue,
 ) {
     val id: Long get() = item.id
     val kind: TrackerKind get() = tracker.kind
@@ -36,13 +40,20 @@ data class TrackerSummary(
     val doneToday: Boolean get() = todayCount > 0
     val aggregate: Aggregate get() = tracker.aggregate ?: Aggregate.SUM
 
+    val period: GoalPeriod get() = GoalPeriod.of(tracker.goalPeriod)
+
     // null when there is no goal to measure against
     val progress: Float?
         get() = when (kind) {
-            TrackerKind.YES_NO -> if (doneToday) 1f else 0f
-            TrackerKind.COUNTER -> tracker.dailyGoal?.takeIf { it > 0 }?.let { todayCount / it.toFloat() }
-            TrackerKind.TIMER -> tracker.dailyGoal?.takeIf { it > 0 }?.let { todaySeconds / (it * 60f) }
-            TrackerKind.NUMBER -> tracker.dailyGoal?.takeIf { it > 0 }?.let { ((todayValue ?: 0.0) / it).toFloat() }
+            TrackerKind.YES_NO -> if (period == GoalPeriod.DAY) {
+                if (doneToday) 1f else 0f
+            } else {
+                // a weekly yes or no goal counts the days ticked, like the gym 3 times a week
+                tracker.dailyGoal?.takeIf { it > 0 }?.let { periodCount / it.toFloat() } ?: if (doneToday) 1f else 0f
+            }
+            TrackerKind.COUNTER -> tracker.dailyGoal?.takeIf { it > 0 }?.let { periodCount / it.toFloat() }
+            TrackerKind.TIMER -> tracker.dailyGoal?.takeIf { it > 0 }?.let { periodSeconds / (it * 60f) }
+            TrackerKind.NUMBER -> tracker.dailyGoal?.takeIf { it > 0 }?.let { ((periodValue ?: 0.0) / it).toFloat() }
             TrackerKind.RATING -> null
         }?.coerceIn(0f, 1f)
 
@@ -50,6 +61,17 @@ data class TrackerSummary(
 
     fun todayLabel(): String {
         val unit = tracker.unit?.let { " $it" }.orEmpty()
+        val goal = tracker.dailyGoal
+        if (period != GoalPeriod.DAY && goal != null) {
+            val span = period.span
+            return when (kind) {
+                TrackerKind.YES_NO -> "$periodCount of $goal days $span"
+                TrackerKind.COUNTER -> "$periodCount of $goal$unit $span"
+                TrackerKind.TIMER -> "${if (periodSeconds == 0L) "0m" else formatDuration(periodSeconds)} of ${goal}m $span"
+                TrackerKind.NUMBER -> "${formatNumber(periodValue ?: 0.0)} of $goal$unit $span"
+                TrackerKind.RATING -> todayValue?.let { "Rated ${formatNumber(it)} of 5" } ?: "Not rated today"
+            }
+        }
         return when (kind) {
             TrackerKind.YES_NO -> if (doneToday) "Done today" else "Not yet today"
             TrackerKind.COUNTER -> tracker.dailyGoal?.let { "$todayCount of $it$unit" } ?: "$todayCount$unit today"
@@ -87,18 +109,53 @@ fun dayValue(tracker: Tracker, logs: List<LogEntry>): Double? = when (tracker.ki
     }
 }
 
-fun summarise(trackers: List<TrackerWithItem>, todayLogs: List<LogEntry>, days: List<TrackerDay> = emptyList()): List<TrackerSummary> {
-    val byTracker = todayLogs.groupBy { it.trackerId }
+// what a tracker's goal is measured over
+enum class GoalPeriod(val code: String?, val label: String, val span: String) {
+    DAY(null, "Day", "today"),
+    WEEK("WEEK", "Week", "this week"),
+    MONTH("MONTH", "Month", "this month");
+
+    // the first moment of the stretch that holds `today`, weeks start on Monday
+    fun start(today: LocalDate): LocalDate = when (this) {
+        DAY -> today
+        WEEK -> today.minusDays((today.dayOfWeek.value - 1).toLong())
+        MONTH -> today.withDayOfMonth(1)
+    }
+
+    companion object {
+        fun of(code: String?): GoalPeriod = entries.firstOrNull { it.code == code } ?: DAY
+    }
+}
+
+// logs can reach back to the start of the week or month, today's are picked out of them
+fun summarise(trackers: List<TrackerWithItem>, recentLogs: List<LogEntry>, days: List<TrackerDay> = emptyList()): List<TrackerSummary> {
+    val byTracker = recentLogs.groupBy { it.trackerId }
     val daysByTracker = days.groupBy({ it.trackerId }, { runCatching { LocalDate.parse(it.day) }.getOrNull() })
+    val today = LocalDate.now()
+    val zone = java.time.ZoneId.systemDefault()
+    val todayStart = today.atStartOfDay(zone).toInstant().toEpochMilli()
     return trackers.map { t ->
-        val logs = byTracker[t.item.id].orEmpty()
+        val all = byTracker[t.item.id].orEmpty()
+        val logs = all.filter { it.timestamp >= todayStart }
+        val period = GoalPeriod.of(t.tracker.goalPeriod)
+        val periodStart = period.start(today).atStartOfDay(zone).toInstant().toEpochMilli()
+        val periodLogs = all.filter { it.timestamp >= periodStart }
+        val numeric = t.tracker.kind == TrackerKind.NUMBER || t.tracker.kind == TrackerKind.RATING
+        val periodCount = if (t.tracker.kind == TrackerKind.YES_NO) {
+            periodLogs.map { java.time.Instant.ofEpochMilli(it.timestamp).atZone(zone).toLocalDate() }.distinct().size
+        } else {
+            periodLogs.size
+        }
         TrackerSummary(
             item = t.item,
             tracker = t.tracker,
             todayCount = logs.size,
             todaySeconds = logs.sumOf { it.durationSeconds ?: 0L },
-            todayValue = if (t.tracker.kind == TrackerKind.NUMBER || t.tracker.kind == TrackerKind.RATING) dayValue(t.tracker, logs) else null,
+            todayValue = if (numeric) dayValue(t.tracker, logs) else null,
             streak = streaks(daysByTracker[t.item.id].orEmpty().filterNotNull().toSet()).current,
+            periodCount = periodCount,
+            periodSeconds = periodLogs.sumOf { it.durationSeconds ?: 0L },
+            periodValue = if (numeric) dayValue(t.tracker, periodLogs) else null,
         )
     }
 }
@@ -116,7 +173,10 @@ fun todaySummaries(repo: AtlasRepository): Flow<List<TrackerSummary>> =
     today.flatMapLatest { start ->
         // a year back is plenty for the streak shown on buttons
         val yearAgo = start - TimeUnit.DAYS.toMillis(366)
-        combine(repo.trackers(), repo.logsSince(start), repo.loggedDays(yearAgo)) { t, logs, days -> summarise(t, logs, days) }
+        // back to whichever began first, this week or this month, so weekly and monthly goals can be counted
+        val today = LocalDate.now()
+        val from = minOf(GoalPeriod.WEEK.start(today), GoalPeriod.MONTH.start(today)).atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+        combine(repo.trackers(), repo.logsSince(minOf(from, start)), repo.loggedDays(yearAgo)) { t, logs, days -> summarise(t, logs, days) }
     }
 
 // what the snackbar says after a tap, worked out before the tap happens
@@ -132,16 +192,16 @@ fun TrackerSummary.tapHitsGoal(value: Double? = null, now: Long = System.current
     val goal = tracker.dailyGoal?.takeIf { it > 0 }
     if (goalMet) return false
     return when (kind) {
-        TrackerKind.YES_NO -> !doneToday
-        TrackerKind.COUNTER -> goal != null && todayCount + 1 >= goal
+        TrackerKind.YES_NO -> !doneToday && (period == GoalPeriod.DAY || goal == null || periodCount + 1 >= goal)
+        TrackerKind.COUNTER -> goal != null && periodCount + 1 >= goal
         TrackerKind.TIMER -> {
             val since = tracker.runningSince ?: return false
-            goal != null && todaySeconds + (now - since) / 1000 >= goal * 60L
+            goal != null && periodSeconds + (now - since) / 1000 >= goal * 60L
         }
         TrackerKind.NUMBER -> {
             if (goal == null || value == null) return false
             val after = when (aggregate) {
-                Aggregate.SUM -> (todayValue ?: 0.0) + value
+                Aggregate.SUM -> (periodValue ?: 0.0) + value
                 Aggregate.LAST -> value
                 Aggregate.AVERAGE -> ((todayValue ?: 0.0) * todayCount + value) / (todayCount + 1)
             }
@@ -149,4 +209,20 @@ fun TrackerSummary.tapHitsGoal(value: Double? = null, now: Long = System.current
         }
         TrackerKind.RATING -> false
     }
+}
+
+// "480,1230" into minutes of the day, anything that is not a time is dropped
+fun parseReminderTimes(text: String?): List<Int> =
+    text.orEmpty().split(',').mapNotNull { it.trim().toIntOrNull()?.takeIf { m -> m in 0 until 24 * 60 } }.distinct().sorted()
+
+// "20:30", "2030" or "8" into minutes of the day
+fun parseClockTime(text: String): Int? {
+    val t = text.trim()
+    val (h, m) = when {
+        ':' in t -> t.substringBefore(':').toIntOrNull() to t.substringAfter(':').ifEmpty { "0" }.toIntOrNull()
+        t.length >= 3 -> t.dropLast(2).toIntOrNull() to t.takeLast(2).toIntOrNull()
+        else -> t.toIntOrNull() to 0
+    }
+    if (h == null || m == null || h !in 0..23 || m !in 0..59) return null
+    return h * 60 + m
 }

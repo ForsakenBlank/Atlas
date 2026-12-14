@@ -1,5 +1,9 @@
 package com.forsakenblank.atlas.desktop
 
+import kotlinx.coroutines.launch
+
+import kotlinx.coroutines.flow.first
+
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.input.key.Key
@@ -40,6 +44,30 @@ fun main() {
     val platform = DesktopPlatform(dataDir)
     val app = AtlasApp(platform, buildAtlasDatabase(dataDir), settingsDataStore(dataDir))
     platform.reminders.onNewDay = { app.rescheduleReminders() }
+    // a tracker reminder is skipped once today's goal is met, and pops up in the corner with a Log button
+    platform.reminders.deliver = { reminder ->
+        val settings = app.settingsStore.settings.first()
+        val trackerId = reminder.trackerId
+        if (trackerId == null) {
+            platform.reminders.show(reminder.title, reminder.text)
+        } else {
+            val summary = com.forsakenblank.atlas.ui.track.todaySummaries(app.repository).first().firstOrNull { it.id == trackerId }
+            if (summary != null && !summary.goalMet) {
+                if (settings.luminescentPopups) {
+                    platform.showPopup(
+                        com.forsakenblank.atlas.platform.CornerPopup(
+                            title = reminder.title,
+                            body = summary.todayLabel(),
+                            action = "Log",
+                            onAction = { app.appScope.launch { app.repository.tap(trackerId) } },
+                            color = reminder.color,
+                        ),
+                    )
+                }
+                if (settings.systemNotifications || !settings.luminescentPopups) platform.reminders.show(reminder.title, reminder.text)
+            }
+        }
+    }
     app.start()
 
     // first time on a scaled hyprland monitor the interface and the window both start at the monitor's size

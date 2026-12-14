@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -88,7 +89,8 @@ class AtlasApp(
             val events = repository.eventsBetween(today.startMillis(), today.plusDays(REMINDER_DAYS + 2L).startMillis()).first()
             val tasks = repository.tasks().first()
             val countdowns = repository.countdowns().first()
-            val planned = planReminders(System.currentTimeMillis(), zone, settings, events, tasks, countdowns)
+            val trackers = repository.trackers().first()
+            val planned = planReminders(System.currentTimeMillis(), zone, settings, events, tasks, countdowns, trackers)
             platform.reminders.schedule(planned, settings.remindersOn)
         }
     }
@@ -102,7 +104,8 @@ class AtlasApp(
                 repository.eventsBetween(0, Long.MAX_VALUE),
                 repository.tasks(),
                 repository.countdowns(),
-            ) { settings, events, tasks, countdowns -> listOf(settings, events, tasks, countdowns) }
+                repository.trackers().map { list -> list.map { it.item.id to it.tracker.reminders } },
+            ) { settings, events, tasks, countdowns, trackerTimes -> listOf(settings, events, tasks, countdowns, trackerTimes) }
                 .distinctUntilChanged()
                 .debounce(1_000)
                 .collect { runCatching { rescheduleReminders() } }

@@ -18,6 +18,8 @@ import com.forsakenblank.atlas.util.periodAverages
 import com.forsakenblank.atlas.util.rollingAverage
 import androidx.compose.runtime.LaunchedEffect
 import com.forsakenblank.atlas.data.Tracker
+import androidx.compose.material3.InputChip
+import com.forsakenblank.atlas.util.formatMinuteOfDay
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.width
@@ -153,11 +155,11 @@ class TrackerDetailViewModel(private val id: Long, private val repo: AtlasReposi
         viewModelScope.launch { repo.cancelTimer(id) }
     }
 
-    fun save(name: String, color: Int?, goal: Int?, showOnHome: Boolean, unit: String?, aggregate: Aggregate?, onCalendar: Boolean) {
+    fun save(name: String, color: Int?, edited: Tracker) {
         val current = tracker.value ?: return
         viewModelScope.launch {
             repo.rename(current.item.copy(color = color), name)
-            repo.updateTracker(current.tracker.copy(dailyGoal = goal, showOnHome = showOnHome, unit = unit, aggregate = aggregate, showOnCalendar = onCalendar))
+            repo.updateTracker(edited)
         }
     }
 
@@ -551,6 +553,7 @@ fun TrackerDetailScreen(id: Long, navigator: AtlasNavigator) {
                     }
                 }
             }
+            if (logs.isNotEmpty()) item(key = "heatmap") { TrackerHeatmap(t.tracker, logs, accent) }
             item { Text("History", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp)) }
             if (logs.isEmpty()) {
                 item {
@@ -603,8 +606,8 @@ fun TrackerDetailScreen(id: Long, navigator: AtlasNavigator) {
         EditTrackerDialog(
             tracker = t,
             onDismiss = { editing = false },
-            onSave = { name, color, goal, home, unit, aggregate, onCalendar ->
-                vm.save(name, color, goal, home, unit, aggregate, onCalendar)
+            onSave = { name, color, edited ->
+                vm.save(name, color, edited)
                 editing = false
             },
         )
@@ -811,9 +814,13 @@ private fun TrackerChart(series: List<ChartSeries>, goal: Float?, line: Boolean,
 private fun EditTrackerDialog(
     tracker: TrackerWithItem,
     onDismiss: () -> Unit,
-    onSave: (String, Int?, Int?, Boolean, String?, Aggregate?, Boolean) -> Unit,
+    onSave: (String, Int?, Tracker) -> Unit,
 ) {
     val kind = tracker.tracker.kind
+    var period by remember { mutableStateOf(GoalPeriod.of(tracker.tracker.goalPeriod)) }
+    var group by remember { mutableStateOf(tracker.tracker.groupName.orEmpty()) }
+    var reminders by remember { mutableStateOf(parseReminderTimes(tracker.tracker.reminders)) }
+    var newTime by remember { mutableStateOf("") }
     var name by remember { mutableStateOf(tracker.item.name) }
     var color by remember { mutableStateOf(tracker.item.color) }
     var goal by remember { mutableStateOf(tracker.tracker.dailyGoal?.toString().orEmpty()) }
@@ -830,14 +837,59 @@ private fun EditTrackerDialog(
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Name") }, singleLine = true)
-                if (hasGoal) {
+                if (hasGoal || kind == TrackerKind.YES_NO) {
+                    Text("Goal for each", style = MaterialTheme.typography.labelLarge)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        GoalPeriod.entries.forEach { p ->
+                            FilterChip(selected = period == p, onClick = { period = p }, label = { Text(p.label) })
+                        }
+                    }
+                }
+                if (hasGoal || (kind == TrackerKind.YES_NO && period != GoalPeriod.DAY)) {
+                    val what = when {
+                        kind == TrackerKind.YES_NO -> "Days ${period.span}"
+                        kind == TrackerKind.TIMER -> "Minutes ${if (period == GoalPeriod.DAY) "a day" else period.span}"
+                        else -> "Goal ${if (period == GoalPeriod.DAY) "a day" else period.span}"
+                    }
                     OutlinedTextField(
                         value = goal,
                         onValueChange = { v -> goal = v.filter(Char::isDigit).take(6) },
-                        label = { Text(if (kind == TrackerKind.TIMER) "Daily goal in minutes" else "Daily goal") },
+                        label = { Text(what) },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     )
+                }
+                OutlinedTextField(
+                    value = group,
+                    onValueChange = { group = it.take(32) },
+                    label = { Text("Group") },
+                    supportingText = { Text("Trackers with the same group show together on one card in Track") },
+                    singleLine = true,
+                )
+                Text("Reminders", style = MaterialTheme.typography.labelLarge)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    reminders.forEach { minute ->
+                        InputChip(
+                            selected = false,
+                            onClick = { reminders = reminders - minute },
+                            label = { Text(formatMinuteOfDay(minute, LocalSettings.current.use24Hour)) },
+                            trailingIcon = { Icon(Icons.Outlined.Close, contentDescription = "Remove", modifier = Modifier.size(16.dp)) },
+                        )
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = newTime,
+                        onValueChange = { newTime = it.filter { c -> c.isDigit() || c == ':' }.take(5) },
+                        label = { Text("Time, like 20:30") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                    val parsed = parseClockTime(newTime)
+                    TextButton(enabled = parsed != null, onClick = {
+                        if (parsed != null) reminders = (reminders + parsed).distinct().sorted()
+                        newTime = ""
+                    }) { Text("Add") }
                 }
                 if (hasUnit) {
                     OutlinedTextField(value = unit, onValueChange = { unit = it.take(16) }, label = { Text("Unit") }, singleLine = true)
@@ -871,14 +923,20 @@ private fun EditTrackerDialog(
             Button(
                 enabled = name.isNotBlank(),
                 onClick = {
+                    val goalAllowed = hasGoal || (kind == TrackerKind.YES_NO && period != GoalPeriod.DAY)
                     onSave(
                         name.trim(),
                         color,
-                        goal.toIntOrNull()?.takeIf { it > 0 && hasGoal },
-                        showOnHome,
-                        unit.trim().takeIf { it.isNotEmpty() && hasUnit },
-                        if (kind == TrackerKind.NUMBER) aggregate else null,
-                        showOnCalendar,
+                        tracker.tracker.copy(
+                            dailyGoal = goal.toIntOrNull()?.takeIf { it > 0 && goalAllowed },
+                            showOnHome = showOnHome,
+                            unit = unit.trim().takeIf { it.isNotEmpty() && hasUnit },
+                            aggregate = if (kind == TrackerKind.NUMBER) aggregate else null,
+                            showOnCalendar = showOnCalendar,
+                            goalPeriod = period.code,
+                            groupName = group.trim().ifEmpty { null },
+                            reminders = reminders.takeIf { it.isNotEmpty() }?.joinToString(","),
+                        ),
                     )
                 },
             ) { Text("Save") }

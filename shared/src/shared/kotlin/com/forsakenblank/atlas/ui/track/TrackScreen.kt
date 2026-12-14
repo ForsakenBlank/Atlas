@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -152,20 +153,47 @@ fun TrackScreen(navigator: AtlasNavigator) {
                     )
                 }
             }
-            items(trackers, key = { it.id }) { summary ->
-                TrackerButton(
-                    summary = summary,
-                    onTap = { if (selecting) selected = selected.toggle(summary.id) else tap(summary) },
-                    onLongPress = {
-                        when {
-                            selecting -> selected = selected.toggle(summary.id)
-                            holdToSelect -> selected = setOf(summary.id)
-                            else -> navigator.openTracker(summary.id)
+            // trackers sharing a group show on one card, the rest as their own buttons, in the order they come
+            val groups = trackers.filter { !it.tracker.groupName.isNullOrBlank() }.groupBy { it.tracker.groupName!!.trim() }
+            val placed = mutableSetOf<String>()
+            trackers.forEach { summary ->
+                val group = summary.tracker.groupName?.trim()?.takeIf { it.isNotEmpty() }
+                if (group == null) {
+                    item(key = summary.id) {
+                        TrackerButton(
+                            summary = summary,
+                            onTap = { if (selecting) selected = selected.toggle(summary.id) else tap(summary) },
+                            onLongPress = {
+                                when {
+                                    selecting -> selected = selected.toggle(summary.id)
+                                    holdToSelect -> selected = setOf(summary.id)
+                                    else -> navigator.openTracker(summary.id)
+                                }
+                            },
+                            selecting = selecting,
+                            selected = summary.id in selected,
+                        )
+                    }
+                } else if (placed.add(group)) {
+                    val members = groups[group].orEmpty()
+                    item(key = "group-$group", span = { GridItemSpan(maxLineSpan) }) {
+                        TrackerGroupCard(group, members, settings.shortcutSize.minWidth.dp) { member ->
+                            TrackerButton(
+                                summary = member,
+                                onTap = { if (selecting) selected = selected.toggle(member.id) else tap(member) },
+                                onLongPress = {
+                                    when {
+                                        selecting -> selected = selected.toggle(member.id)
+                                        holdToSelect -> selected = setOf(member.id)
+                                        else -> navigator.openTracker(member.id)
+                                    }
+                                },
+                                selecting = selecting,
+                                selected = member.id in selected,
+                            )
                         }
-                    },
-                    selecting = selecting,
-                    selected = summary.id in selected,
-                )
+                    }
+                }
             }
             if (archived.isNotEmpty()) {
                 item(span = { GridItemSpan(maxLineSpan) }, key = "archived-header") {
@@ -393,4 +421,35 @@ class NewTrackerViewModel(private val repo: AtlasRepository) : ViewModel() {
         showOnHome: Boolean,
         aggregate: Aggregate?,
     ): Long = repo.createTracker(name, kind, parentId, color, goal, unit, showOnHome, aggregate)
+}
+
+// a group of trackers on one card, with how far the group as a whole has got today
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun TrackerGroupCard(
+    name: String,
+    members: List<TrackerSummary>,
+    buttonWidth: androidx.compose.ui.unit.Dp,
+    button: @Composable (TrackerSummary) -> Unit,
+) {
+    val done = members.count { it.goalMet }
+    val progress = members.mapNotNull { it.progress }.takeIf { it.isNotEmpty() }?.average()?.toFloat()
+        ?: (done / members.size.coerceAtLeast(1).toFloat())
+    com.forsakenblank.atlas.ui.common.AtlasCard(Modifier.fillMaxWidth()) {
+        androidx.compose.foundation.layout.Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            androidx.compose.foundation.layout.Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(name, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                Text("$done of ${members.size} done", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            androidx.compose.material3.LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
+            androidx.compose.foundation.layout.FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                members.forEach { member ->
+                    androidx.compose.foundation.layout.Box(Modifier.width(buttonWidth)) { button(member) }
+                }
+            }
+        }
+    }
 }
