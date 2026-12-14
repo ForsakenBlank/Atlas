@@ -1,5 +1,21 @@
 package com.forsakenblank.atlas.ui.calendar
 
+import kotlinx.coroutines.launch
+
+import androidx.compose.runtime.rememberCoroutineScope
+
+import androidx.compose.material.icons.outlined.Delete
+
+import androidx.compose.material.icons.outlined.ContentCopy
+
+import androidx.compose.material.icons.outlined.Edit
+
+import com.forsakenblank.atlas.ui.common.MenuHeader
+
+import com.forsakenblank.atlas.ui.common.menu
+
+import com.forsakenblank.atlas.ui.common.contextMenu
+
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.material3.AlertDialog
 import androidx.compose.ui.graphics.luminance
@@ -128,6 +144,19 @@ fun CalendarScreen(navigator: AtlasNavigator) {
     var dialog by remember { mutableStateOf<CalendarDialog?>(null) }
     var addMenu by remember { mutableStateOf(false) }
     var pickingMonth by remember { mutableStateOf(false) }
+    val drop = remember { DayDrop() }
+    val dragScope = rememberCoroutineScope()
+    val repo = com.forsakenblank.atlas.ui.common.atlasApp().repository
+    // a task dragged to another day gets that due date, an event moves by the same number of days
+    val moves = DayMoves(
+        task = { task, day -> dragScope.launch { repo.saveTask(task.copy(due = day.startMillis())) } },
+        event = { event, from, day ->
+            val shift = java.time.temporal.ChronoUnit.DAYS.between(from, day) * 86_400_000L
+            if (shift != 0L) dragScope.launch { repo.saveEvent(event.copy(startsAt = event.startsAt + shift, endsAt = event.endsAt + shift)) }
+        },
+        duplicate = { event -> dragScope.launch { repo.saveEvent(event.copy(id = 0, created = System.currentTimeMillis())) } },
+        delete = { event -> dragScope.launch { repo.deleteEvent(event.id) } },
+    )
 
     val selected = LocalDate.ofEpochDay(selectedDay)
     val month = YearMonth.parse(shownMonth)
@@ -199,12 +228,12 @@ fun CalendarScreen(navigator: AtlasNavigator) {
                             onSwipe = ::move,
                         )
                     }
-                    dayContents(selected, data, settings, navigator, vm, header = true) { dialog = it }
+                    dayContents(selected, data, settings, navigator, vm, header = true, moves = moves) { dialog = it }
                 }
                 CalendarView.WEEK -> {
                     (0L..6L).forEach { offset ->
                         val day = weekStart.plusDays(offset)
-                        dayContents(day, data, settings, navigator, vm, header = true, compact = true) { dialog = it }
+                        dayContents(day, data, settings, navigator, vm, header = true, compact = true, drop = drop, moves = moves) { dialog = it }
                     }
                 }
                 CalendarView.AGENDA -> {
@@ -220,7 +249,7 @@ fun CalendarScreen(navigator: AtlasNavigator) {
                         }
                     }
                     busy.forEach { day ->
-                        dayContents(day, data, settings, navigator, vm, header = true, compact = true) { dialog = it }
+                        dayContents(day, data, settings, navigator, vm, header = true, compact = true, moves = moves) { dialog = it }
                     }
                 }
             }
@@ -495,6 +524,8 @@ private fun LazyListScope.dayContents(
     vm: CalendarViewModel,
     header: Boolean,
     compact: Boolean = false,
+    drop: DayDrop? = null,
+    moves: DayMoves? = null,
     onDialog: (CalendarDialog) -> Unit,
 ) {
     val events = data.eventsOn(day)
@@ -509,7 +540,21 @@ private fun LazyListScope.dayContents(
     if (header) {
         item(key = "header-$day") {
             val today = day == LocalDate.now()
-            Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            val target = drop?.target == day
+            Row(
+                Modifier
+                    .dayArea(drop, day)
+                    .padding(top = 12.dp)
+                    .then(if (target) Modifier.background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(8.dp)) else Modifier)
+                    .contextMenu {
+                        menu(MenuHeader(day.format(dayTitle))) {
+                            item("Add event on this day", Icons.Outlined.Event) { navigator.openEvent(null, day.toEpochDay()) }
+                            item("Add task on this day", Icons.Outlined.Checklist) { onDialog(CalendarDialog.EditTask(null, day)) }
+                            item("Open the full day") { onDialog(CalendarDialog.Details(day)) }
+                        }
+                    },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Text(
                     if (today) "Today, ${day.format(DateTimeFormatter.ofPattern("d MMMM"))}" else day.format(dayTitle),
                     style = MaterialTheme.typography.titleSmall,
@@ -556,7 +601,23 @@ private fun LazyListScope.dayContents(
         CountdownRow(countdown, day) { navigator.openCountdown(countdown.id) }
     }
     items(events, key = { "event-$day-${it.id}" }) { event ->
-        EventRow(event, settings) { navigator.openEvent(event.id, day.toEpochDay()) }
+        val single = event.repeatRule == Repeat.NONE && !event.isMultiDay()
+        EventRow(
+            event,
+            settings,
+            modifier = if (single && moves != null) Modifier.dragToDay(drop, "event-${event.id}") { to -> moves.event(event, day, to) } else Modifier,
+            menu = moves?.let { m ->
+                {
+                    menu(MenuHeader(event.title, day.format(dayTitle), Icons.Outlined.Event)) {
+                        item("Edit", Icons.Outlined.Edit) { navigator.openEvent(event.id, day.toEpochDay()) }
+                        item("Duplicate", Icons.Outlined.ContentCopy) { m.duplicate(event) }
+                        item("Add event on this day", Icons.Outlined.Add) { navigator.openEvent(null, day.toEpochDay()) }
+                        separator()
+                        item("Delete", Icons.Outlined.Delete, danger = true) { m.delete(event) }
+                    }
+                }
+            },
+        ) { navigator.openEvent(event.id, day.toEpochDay()) }
     }
     items(classes, key = { "class-$day-${it.slot.id}" }) { c ->
         ClassRow(c, settings) { navigator.openSection(Section.TIMETABLE, Section.TIMETABLE in settings.tabs) }
@@ -567,6 +628,7 @@ private fun LazyListScope.dayContents(
             subject = data.subject(task.subjectId),
             onToggle = { vm.setTaskDone(task, it) },
             onClick = { onDialog(CalendarDialog.EditTask(task, day)) },
+            modifier = if (moves != null) Modifier.dragToDay(drop, "task-${task.id}") { to -> moves.task(task, to) } else Modifier,
         )
     }
     items(repeats, key = { "repeat-$day-${it.id}" }) { task ->
@@ -594,9 +656,15 @@ private fun LazyListScope.dayContents(
 }
 
 @Composable
-internal fun EventRow(event: Event, settings: AppSettings, onClick: () -> Unit) {
+internal fun EventRow(
+    event: Event,
+    settings: AppSettings,
+    modifier: Modifier = Modifier,
+    menu: (() -> com.forsakenblank.atlas.ui.common.Menu)? = null,
+    onClick: () -> Unit,
+) {
     val accent = event.color.toItemColor(MaterialTheme.colorScheme.primary)
-    AtlasCard(modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp), onClick = onClick) {
+    AtlasCard(modifier = modifier.fillMaxWidth().padding(vertical = 3.dp), onClick = onClick, menu = menu) {
         Row(Modifier.height(IntrinsicSize.Min)) {
             Box(Modifier.width(5.dp).fillMaxHeight().background(accent))
             Column(Modifier.padding(12.dp).weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -694,3 +762,11 @@ internal fun ClassRow(c: ClassSlot, settings: AppSettings, onClick: () -> Unit) 
         }
     }
 }
+
+// what the week view does when something is dragged or picked from a right click menu
+class DayMoves(
+    val task: (Task, LocalDate) -> Unit,
+    val event: (Event, LocalDate, LocalDate) -> Unit,
+    val duplicate: (Event) -> Unit,
+    val delete: (Event) -> Unit,
+)

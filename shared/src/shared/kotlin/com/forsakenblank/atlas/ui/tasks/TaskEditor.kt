@@ -257,6 +257,17 @@ fun TaskEditorDialog(
                         dot = { subject -> subject?.let { it.color.toItemColor(fallback) } },
                     )
                 }
+
+                if (task != null && task.parentId == null) {
+                    SubtaskSection(task)
+                    RepeatHistory(task, onSkipped = onDismiss)
+                } else if (task == null) {
+                    Text(
+                        "Save the task to add steps to it.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         },
         confirmButton = {

@@ -1,5 +1,7 @@
 package com.forsakenblank.atlas.ui.tasks
 
+import com.forsakenblank.atlas.ui.common.contextMenu
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -169,6 +171,10 @@ class TasksViewModel(private val repo: AtlasRepository) : ViewModel() {
     fun putBack(task: Task) {
         viewModelScope.launch { repo.saveTask(task) }
     }
+
+    fun update(task: Task) {
+        viewModelScope.launch { repo.saveTask(task) }
+    }
 }
 
 private enum class TaskGroup(val title: String) {
@@ -250,7 +256,12 @@ fun TasksScreen(navigator: AtlasNavigator) {
     var editing by remember { mutableStateOf<Task?>(null) }
 
     val loaded = allTasks != null
-    val tasks = allTasks.orEmpty()
+    // steps show under the task they belong to, not as tasks of their own
+    val everyTask = allTasks.orEmpty()
+    val tasks = remember(everyTask) { everyTask.filter { it.parentId == null } }
+    val subtasks = remember(everyTask) { everyTask.filter { it.parentId != null }.groupBy { it.parentId!! }.mapValues { (_, l) -> l.sortedBy { it.created } } }
+    val view = TaskView.of(settings.taskView)
+    val app = com.forsakenblank.atlas.ui.common.atlasApp()
     val subjectsById = remember(subjects) { subjects.associateBy { it.id } }
     val usedSubjects = remember(subjects, tasks) { subjects.filter { s -> tasks.any { it.subjectId == s.id } } }
     // a subject whose last task went away drops back to showing everything
@@ -297,8 +308,29 @@ fun TasksScreen(navigator: AtlasNavigator) {
         }
     }
 
+    fun menuFor(task: Task) = taskMenu(
+        task,
+        onToggle = { toggle(task, it) },
+        onEdit = { editing = task },
+        onDue = { day -> vm.update(task.copy(due = day?.startMillis(), repeatRule = if (day == null) Repeat.NONE else task.repeatRule)) },
+        onPriority = { vm.update(task.copy(priority = it)) },
+        onDelete = { delete(task) },
+    )
+
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
+            androidx.compose.foundation.layout.Row(
+                Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                TaskView.entries.forEach { v ->
+                    androidx.compose.material3.FilterChip(
+                        selected = view == v,
+                        onClick = { app.updateSettings { it.copy(taskView = v.id) } },
+                        label = { Text(v.label) },
+                    )
+                }
+            }
             QuickAddField(
                 onAdd = { text -> vm.add(parseQuickTask(text, LocalDate.now()), activeFilter) },
                 modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
@@ -306,60 +338,98 @@ fun TasksScreen(navigator: AtlasNavigator) {
             if (usedSubjects.isNotEmpty()) {
                 SubjectFilter(subjects = usedSubjects, selected = activeFilter, onSelect = { filter = it })
             }
-            LazyColumn(
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-                contentPadding = PaddingValues(bottom = 96.dp),
-            ) {
-                if (loaded && tasks.isEmpty()) {
-                    item(key = "empty") {
-                        EmptyState(
-                            icon = Icons.Outlined.CheckCircle,
-                            title = "No tasks yet",
-                            body = "Type above and press done to add one. End it with today, tomorrow or a day like fri " +
-                                "to set when it is due, and add ! to !!! for priority.",
-                        )
-                    }
-                } else if (tasks.isNotEmpty() && sections.none { it.group != TaskGroup.DONE }) {
-                    item(key = "caught-up") {
-                        EmptyState(
-                            icon = Icons.Outlined.CheckCircle,
-                            title = "All caught up",
-                            body = "Nothing left to do here.",
-                        )
-                    }
+            when (view) {
+                TaskView.BOARD -> Box(Modifier.weight(1f)) {
+                    TaskBoard(
+                        tasks = if (activeFilter == null) tasks else tasks.filter { it.subjectId == activeFilter },
+                        subtasks = subtasks,
+                        onToggle = ::toggle,
+                        onStage = { task, stage -> vm.update(task.copy(stage = stage)) },
+                        onOpen = { editing = it },
+                        menuFor = ::menuFor,
+                    )
                 }
-                sections.forEach { section ->
-                    val isDone = section.group == TaskGroup.DONE
-                    item(key = "group-${section.group.name}") {
-                        GroupHeading(
-                            title = section.group.title,
-                            count = section.total,
-                            color = if (section.group == TaskGroup.OVERDUE) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-                            expanded = if (isDone) showDone else null,
-                            onClick = if (isDone) {
-                                { showDone = !showDone }
-                            } else {
-                                null
-                            },
-                        )
+                TaskView.PLANNER -> Box(Modifier.weight(1f)) {
+                    DayPlanner(
+                        tasks = tasks,
+                        use24Hour = settings.use24Hour,
+                        onPlan = { task, minute -> vm.update(task.copy(planStart = minute, planMinutes = if (minute == null) null else task.planMinutes ?: 30)) },
+                        onOpen = { editing = it },
+                    )
+                }
+                TaskView.LIST -> {
+                LazyColumn(
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    contentPadding = PaddingValues(bottom = 96.dp),
+                ) {
+                    if (loaded && tasks.isEmpty()) {
+                        item(key = "empty") {
+                            EmptyState(
+                                icon = Icons.Outlined.CheckCircle,
+                                title = "No tasks yet",
+                                body = "Type above and press done to add one. End it with today, tomorrow or a day like fri " +
+                                    "to set when it is due, and add ! to !!! for priority.",
+                            )
+                        }
+                    } else if (tasks.isNotEmpty() && sections.none { it.group != TaskGroup.DONE }) {
+                        item(key = "caught-up") {
+                            EmptyState(
+                                icon = Icons.Outlined.CheckCircle,
+                                title = "All caught up",
+                                body = "Nothing left to do here.",
+                            )
+                        }
                     }
-                    if (!isDone || showDone) {
-                        items(section.tasks, key = { it.id }) { task ->
-                            SwipeableTask(
-                                done = task.done,
-                                onDone = { toggle(task, !task.done) },
-                                onDelete = { delete(task) },
-                                modifier = if (settings.reduceMotion) Modifier else Modifier.animateItem(),
-                            ) {
-                                TaskRow(
-                                    task = task,
-                                    subject = task.subjectId?.let { subjectsById[it] },
-                                    onToggle = { done -> toggle(task, done) },
-                                    onClick = { editing = task },
-                                )
+                    sections.forEach { section ->
+                        val isDone = section.group == TaskGroup.DONE
+                        item(key = "group-${section.group.name}") {
+                            GroupHeading(
+                                title = section.group.title,
+                                count = section.total,
+                                color = if (section.group == TaskGroup.OVERDUE) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                                expanded = if (isDone) showDone else null,
+                                onClick = if (isDone) {
+                                    { showDone = !showDone }
+                                } else {
+                                    null
+                                },
+                            )
+                        }
+                        if (!isDone || showDone) {
+                            items(section.tasks, key = { it.id }) { task ->
+                                SwipeableTask(
+                                    done = task.done,
+                                    onDone = { toggle(task, !task.done) },
+                                    onDelete = { delete(task) },
+                                    modifier = if (settings.reduceMotion) Modifier else Modifier.animateItem(),
+                                ) {
+                                    Column {
+                                        val steps = subtasks[task.id].orEmpty()
+                                        TaskRow(
+                                            task = task,
+                                            subject = task.subjectId?.let { subjectsById[it] },
+                                            onToggle = { done -> toggle(task, done) },
+                                            onClick = { editing = task },
+                                            steps = steps,
+                                            modifier = Modifier.contextMenu { menuFor(task) },
+                                        )
+                                        if (!task.done) {
+                                            steps.forEach { step ->
+                                                TaskRow(
+                                                    task = step,
+                                                    subject = null,
+                                                    onToggle = { done -> vm.setDone(step, done) },
+                                                    onClick = { editing = task },
+                                                    modifier = Modifier.padding(start = 40.dp),
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
+                }
                 }
             }
         }
@@ -528,10 +598,11 @@ fun TaskRow(
     onToggle: (Boolean) -> Unit,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    steps: List<Task> = emptyList(),
 ) {
     val dueDate = task.due?.toLocalDate()
     val overdue = !task.done && dueDate != null && dueDate < LocalDate.now()
-    val hasDetails = dueDate != null || task.priority > 0 || task.repeatRule != Repeat.NONE || subject != null
+    val hasDetails = dueDate != null || task.priority > 0 || task.repeatRule != Repeat.NONE || subject != null || steps.isNotEmpty()
     ListItem(
         headlineContent = {
             Text(
@@ -543,7 +614,7 @@ fun TaskRow(
             )
         },
         supportingContent = if (hasDetails) {
-            { TaskDetails(task, dueDate, overdue, subject) }
+            { TaskDetails(task, dueDate, overdue, subject, steps) }
         } else {
             null
         },
@@ -554,8 +625,9 @@ fun TaskRow(
 }
 
 @Composable
-private fun TaskDetails(task: Task, dueDate: LocalDate?, overdue: Boolean, subject: Subject?) {
+private fun TaskDetails(task: Task, dueDate: LocalDate?, overdue: Boolean, subject: Subject?, steps: List<Task> = emptyList()) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (steps.isNotEmpty()) Text("${steps.count { it.done }}/${steps.size}", maxLines = 1)
         if (dueDate != null) {
             Text(
                 dueDayLabel(dueDate),
